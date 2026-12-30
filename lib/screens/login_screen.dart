@@ -65,7 +65,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           boxShadow: <BoxShadow>[
                             BoxShadow(
                               color:
-                                  ZoiperTheme.zoiperOrange.withValues(alpha: 0.3),
+                                  ZoiperTheme.zoiperOrange.withOpacity( 0.3),
                               blurRadius: 20,
                               offset: const Offset(0, 8),
                             ),
@@ -149,10 +149,10 @@ class _LoginScreenState extends State<LoginScreen> {
                       Container(
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
-                          color: ZoiperTheme.accentRed.withValues(alpha: 0.14),
+                          color: ZoiperTheme.accentRed.withOpacity( 0.14),
                           borderRadius: BorderRadius.circular(10),
                           border: Border.all(
-                            color: ZoiperTheme.accentRed.withValues(alpha: 0.4),
+                            color: ZoiperTheme.accentRed.withOpacity( 0.4),
                           ),
                         ),
                         child: Row(

@@ -119,10 +119,10 @@ class _HomeScreenState extends State<HomeScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
               decoration: BoxDecoration(
-                color: statusColor.withValues(alpha: 0.14),
+                color: statusColor.withOpacity( 0.14),
                 borderRadius: BorderRadius.circular(20),
                 border: Border.all(
-                  color: statusColor.withValues(alpha: 0.4),
+                  color: statusColor.withOpacity( 0.4),
                 ),
               ),
               child: Row(
@@ -192,7 +192,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       bottomNavigationBar: NavigationBar(
         backgroundColor: ZoiperTheme.bgSurface,
-        indicatorColor: ZoiperTheme.zoiperOrange.withValues(alpha: 0.2),
+        indicatorColor: ZoiperTheme.zoiperOrange.withOpacity( 0.2),
         selectedIndex: _selectedTab,
         onDestinationSelected: (int index) {
           setState(() => _selectedTab = index);
@@ -265,12 +265,15 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                   if (_dialController.text.isNotEmpty)
-                    IconButton(
-                      onPressed: _backspace,
+                    GestureDetector(
+                      onTap: _backspace,
                       onLongPress: () => setState(() => _dialController.clear()),
-                      icon: const Icon(
-                        Icons.backspace_outlined,
-                        color: ZoiperTheme.textSecondary,
+                      child: const Padding(
+                        padding: EdgeInsets.all(8.0),
+                        child: Icon(
+                          Icons.backspace_outlined,
+                          color: ZoiperTheme.textSecondary,
+                        ),
                       ),
                     ),
                 ],
@@ -416,7 +419,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   side: const BorderSide(color: ZoiperTheme.borderSubtle),
                 ),
                 leading: CircleAvatar(
-                  backgroundColor: iconColor.withValues(alpha: 0.14),
+                  backgroundColor: iconColor.withOpacity( 0.14),
                   child: Icon(icon, color: iconColor, size: 20),
                 ),
                 title: Text(
@@ -477,7 +480,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   leading: CircleAvatar(
                     backgroundColor:
-                        ZoiperTheme.zoiperOrange.withValues(alpha: 0.2),
+                        ZoiperTheme.zoiperOrange.withOpacity( 0.2),
                     child: Text(
                       contact.name.isNotEmpty
                           ? contact.name[0].toUpperCase()

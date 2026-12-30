@@ -82,11 +82,11 @@ class _CallScreenState extends State<CallScreen> {
                           ),
                           decoration: BoxDecoration(
                             color:
-                                ZoiperTheme.accentGreen.withValues(alpha: 0.16),
+                                ZoiperTheme.accentGreen.withOpacity( 0.16),
                             borderRadius: BorderRadius.circular(20),
                             border: Border.all(
                               color: ZoiperTheme.accentGreen
-                                  .withValues(alpha: 0.4),
+                                  .withOpacity( 0.4),
                             ),
                           ),
                           child: Text(
@@ -102,7 +102,7 @@ class _CallScreenState extends State<CallScreen> {
                       CircleAvatar(
                         radius: 48,
                         backgroundColor:
-                            ZoiperTheme.zoiperOrange.withValues(alpha: 0.2),
+                            ZoiperTheme.zoiperOrange.withOpacity( 0.2),
                         child: Text(
                           current.remoteName.isNotEmpty
                               ? current.remoteName[0].toUpperCase()
@@ -513,7 +513,7 @@ class _CallActionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return Material(
       color: active
-          ? ZoiperTheme.zoiperOrange.withValues(alpha: 0.22)
+          ? ZoiperTheme.zoiperOrange.withOpacity( 0.22)
           : ZoiperTheme.bgCard,
       borderRadius: BorderRadius.circular(16),
       child: InkWell(
