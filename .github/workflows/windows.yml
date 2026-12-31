@@ -1,0 +1,25 @@
+name: Windows release
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['windows/**', 'lib/**', 'assets/**', 'pubspec.*', '.github/workflows/windows.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.3'
+          channel: stable
+      - run: flutter pub get
+      - run: flutter build windows --release --no-pub
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hello-Devswire-Windows-x64
+          path: build/windows/x64/runner/Release/
+          if-no-files-found: error

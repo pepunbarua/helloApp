@@ -53,7 +53,10 @@ class AccountApi {
     'ACCOUNT_URL',
     defaultValue: 'https://hello.devswire.com',
   );
-  static const _storage = FlutterSecureStorage();
+  // Locally signed Mac builds use the login keychain without team entitlements.
+  static const _storage = FlutterSecureStorage(
+    mOptions: MacOsOptions(useDataProtectionKeyChain: false),
+  );
   static const _key = 'hello.account.session.v1';
   static const _limit = Duration(seconds: 15);
   final Uri _host;

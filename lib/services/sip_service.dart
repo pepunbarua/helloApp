@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -256,7 +257,12 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
         api = await AccountApi.saved();
         if (api == null) return false;
       } else {
-        await AccountApi.forget();
+        try {
+          await AccountApi.forget();
+        } on PlatformException {
+          if (!Platform.isMacOS) rethrow;
+          debugPrint('Mac Keychain unavailable before sign-in.');
+        }
         api = AccountApi(server);
       }
       final extension = server == null
@@ -267,7 +273,15 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
       _history = CallRecord.decodeList(prefs.getString(_prefHistory) ?? '[]');
       _contacts =
           QuickContact.decodeList(prefs.getString(_prefContacts) ?? '[]');
-      if (remember) await api.remember();
+      if (remember) {
+        try {
+          await api.remember();
+        } on PlatformException {
+          if (!Platform.isMacOS) rethrow;
+          // Keep this session in memory if Keychain access was denied.
+          debugPrint('Mac Keychain did not save the session.');
+        }
+      }
       _extension = extension;
       _username = extension.number;
       _sipDomain = extension.domain;
@@ -280,7 +294,11 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
     } on AccountError catch (error) {
       _statusError = error.message;
       if (server == null) await AccountApi.forget();
-    } catch (_) {
+    } on PlatformException catch (error) {
+      debugPrint('Account platform error: ${error.code}');
+      _statusError = 'Could not access local account settings.';
+    } catch (error) {
+      debugPrint('Account connection error: ${error.runtimeType}');
       _statusError = _isLoggedIn
           ? 'Could not connect your extension.'
           : 'Could not complete account login. Check the server and network.';

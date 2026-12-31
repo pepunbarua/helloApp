@@ -273,8 +273,8 @@ class BackgroundService
   Future<void> _initWindowsTrayAndWindow() async {
     await windowManager.ensureInitialized();
     const WindowOptions windowOptions = WindowOptions(
-      size: Size(440, 760),
-      minimumSize: Size(380, 660),
+      size: Size(396, 704),
+      minimumSize: Size(324, 576),
       center: true,
       title: 'Hello Devswire',
     );
@@ -282,6 +282,8 @@ class BackgroundService
       await windowManager.show();
       await windowManager.focus();
     });
+    await windowManager.setAspectRatio(9 / 16);
+    await windowManager.setMaximizable(false);
     await windowManager.setPreventClose(true);
     windowManager.addListener(this);
 

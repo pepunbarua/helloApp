@@ -7,12 +7,9 @@ class HelloMark extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       Column(mainAxisSize: MainAxisSize.min, children: [
-        Image.asset(
-            loading
-                ? 'assets/branding/small.png'
-                : 'assets/branding/splash.png',
-            width: 240,
-            height: 50,
+        Image.asset('assets/branding/splash.png',
+            width: loading ? 164 : 116,
+            height: loading ? 164 : 116,
             fit: BoxFit.contain,
             semanticLabel: 'Devswire'),
         if (loading)
