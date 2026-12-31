@@ -26,7 +26,7 @@ class HelloSoftphoneApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return WithForegroundTask(
       child: MaterialApp(
-        title: 'Hello Softphone',
+        title: 'Hello Devswire',
         debugShowCheckedModeBanner: false,
         theme: ZoiperTheme.darkTheme,
         home: ListenableBuilder(

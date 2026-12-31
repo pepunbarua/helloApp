@@ -115,7 +115,7 @@ class BackgroundService
     FlutterForegroundTask.init(
       androidNotificationOptions: AndroidNotificationOptions(
         channelId: 'hello_sip_service',
-        channelName: 'Hello Softphone Background Service',
+        channelName: 'Hello Devswire Background Service',
         channelDescription:
             'Keeps your SIP account registered to receive calls in background.',
         channelImportance: NotificationChannelImportance.LOW,
@@ -142,14 +142,14 @@ class BackgroundService
       if (!isRunning) {
         final result = await FlutterForegroundTask.startService(
           serviceId: 5060,
-          notificationTitle: 'Hello Softphone',
+          notificationTitle: 'Hello Devswire',
           notificationText: statusText,
           callback: startForegroundCallback,
         );
         if (result is ServiceRequestFailure) return false;
       } else {
         await FlutterForegroundTask.updateService(
-          notificationTitle: 'Hello Softphone',
+          notificationTitle: 'Hello Devswire',
           notificationText: statusText,
         );
       }
@@ -165,7 +165,7 @@ class BackgroundService
       final bool isRunning = await FlutterForegroundTask.isRunningService;
       if (isRunning) {
         await FlutterForegroundTask.updateService(
-          notificationTitle: 'Hello Softphone',
+          notificationTitle: 'Hello Devswire',
           notificationText: statusText,
         );
       }
@@ -276,7 +276,7 @@ class BackgroundService
       size: Size(440, 760),
       minimumSize: Size(380, 660),
       center: true,
-      title: 'Hello Softphone',
+      title: 'Hello Devswire',
     );
     await windowManager.waitUntilReadyToShow(windowOptions, () async {
       await windowManager.show();
@@ -293,12 +293,12 @@ class BackgroundService
   Future<void> updateWindowsTrayStatus(String statusText) async {
     if (!Platform.isWindows) return;
     try {
-      await trayManager.setToolTip('Hello Softphone - $statusText');
+      await trayManager.setToolTip('Hello Devswire - $statusText');
       final Menu menu = Menu(
         items: <MenuItem>[
           MenuItem(
             key: 'show_window',
-            label: 'Open Hello Softphone',
+            label: 'Open Hello Devswire',
           ),
           MenuItem.separator(),
           MenuItem(

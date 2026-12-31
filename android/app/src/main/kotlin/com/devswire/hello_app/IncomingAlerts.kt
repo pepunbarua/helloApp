@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import io.flutter.plugin.common.MethodChannel
 import java.lang.ref.WeakReference
@@ -59,7 +60,37 @@ internal object IncomingAlerts {
         prefs.apply()
     }
 
+    private var pendingWake: Runnable? = null
+    private var screenLock: PowerManager.WakeLock? = null
+
+    // Give the full-screen notification first chance to wake the display.
+    // Some devices leave it asleep when the activity is already in the task.
+    @Suppress("DEPRECATION")
+    private fun wakeIfStillAsleep(context: Context) {
+        val power = context.getSystemService(PowerManager::class.java)
+        if (power.isInteractive) return
+        val wake = Runnable {
+            if (!power.isInteractive) {
+                runCatching {
+                    val lock = power.newWakeLock(
+                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                        "HelloDevswire:IncomingCall"
+                    )
+                    lock.setReferenceCounted(false)
+                    lock.acquire(30_000L)
+                    screenLock = lock
+                }.onFailure { android.util.Log.w("IncomingAlerts", "Display wake unavailable", it) }
+            }
+        }
+        pendingWake = wake
+        handler.postDelayed(wake, 900L)
+    }
+
     private fun stop() {
+        pendingWake?.let { handler.removeCallbacks(it) }
+        pendingWake = null
+        screenLock?.let { if (it.isHeld) it.release() }
+        screenLock = null
         handler.removeCallbacks(timeout)
         handler.removeCallbacks(repeat)
         runCatching { player?.stop() }
@@ -76,6 +107,7 @@ internal object IncomingAlerts {
 
     private fun start(context: Context) {
         stop()
+        wakeIfStillAsleep(context)
         val uri = selected(context) ?: return
         val audio = context.getSystemService(AudioManager::class.java)
         if (audio.ringerMode != AudioManager.RINGER_MODE_NORMAL ||
@@ -116,7 +148,7 @@ internal object IncomingAlerts {
                         putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
                         putExtra(RingtoneManager.EXTRA_RINGTONE_DEFAULT_URI, Settings.System.DEFAULT_RINGTONE_URI)
                         putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, selected(context))
-                        putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Hello call ringtone")
+                        putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Hello Devswire ringtone")
                     }
                     activity.startActivityForResult(intent, PICK_RINGTONE)
                 }
