@@ -3,6 +3,22 @@ import 'package:hello_app/services/phone.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  test('caller ID uses exact matches, while keypad ranks partial matches', () {
+    final book = indexPhones([
+      ['1', 'Mobile', '+880 1712-345678', 'Work'],
+      ['2', 'Desk phone', '101', 'Office'],
+      ['3', 'Other', '1017', 'Office'],
+    ]);
+    expect(book.label('sip:+8801712345678@pbx.example', 'PBX'), 'Mobile');
+    expect(book.label('০১৭১২৩৪৫৬৭৮', ''), 'Mobile');
+    expect(book.label('t55_101_ws', 'PBX'), 'Desk phone');
+    expect(book.label('5678', 'Unknown'), 'Unknown');
+    expect(book.suggest('101').first.name, 'Desk phone');
+    expect(book.suggest('017').first.name, 'Mobile');
+    expect(book.suggest('+88017').first.name, 'Mobile');
+    expect(book.suggest('5678').single.name, 'Mobile');
+    expect(book.suggest(''), isEmpty);
+  });
   test('BD mobile numbers normalize without altering extensions', () {
     for (final raw in [
       '+880 1712-345678',

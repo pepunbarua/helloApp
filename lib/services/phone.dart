@@ -80,3 +80,68 @@ class KeyFeedback {
     }
   }
 }
+
+// Device contacts stay in memory. Resolve names at display time so renaming
+// a contact also updates old history without copying names into preferences.
+class PhoneBook {
+  PhoneBook(this.people) {
+    for (final person in people) {
+      for (final entry in person.numbers.entries) {
+        final name = person.name.trim();
+        if (name.isEmpty || dialNumber(name) == entry.key) continue;
+        _byNumber.putIfAbsent(
+            entry.key, () => PhoneMatch(name, entry.key, entry.value));
+      }
+    }
+  }
+
+  final List<Person> people;
+  final _byNumber = <String, PhoneMatch>{};
+
+  String label(String remote, String fallback) {
+    final number = remoteNumber(remote);
+    return _byNumber[number]?.name ??
+        (fallback.trim().isEmpty || fallback == remote ? number : fallback);
+  }
+
+  List<PhoneMatch> suggest(String input, {int limit = 8}) {
+    final digits = latinDigits(input.trim())
+        .replaceFirst(RegExp(r'^(?:\+|00)?880(?=1)'), '0');
+    if (digits.isEmpty || limit < 1) return [];
+    final exact = _byNumber[dialNumber(digits)];
+    final matches = <PhoneMatch>[if (exact != null) exact];
+    final partial = <PhoneMatch>[];
+    for (final hit in _byNumber.values) {
+      if (matches.length == limit) break;
+      if (hit == exact) continue;
+      if (hit.number.startsWith(digits)) {
+        matches.add(hit);
+      } else if (digits.length >= 3 &&
+          partial.length < limit &&
+          hit.number.contains(digits)) {
+        partial.add(hit);
+      }
+    }
+    return [...matches, ...partial.take(limit - matches.length)];
+  }
+}
+
+class PhoneMatch {
+  const PhoneMatch(this.name, this.number, this.label);
+  final String name, number, label;
+}
+
+String remoteNumber(String remote) {
+  final user = remote
+      .trim()
+      .replaceFirst(RegExp(r'^sips?:', caseSensitive: false), '')
+      .split('@')
+      .first
+      .split(';')
+      .first;
+  final extension = RegExp(r'^(?:t[0-9]+_)?([0-9]+)(?:_ws)?$').firstMatch(user);
+  final value = dialNumber(extension?[1] ?? user);
+  return value.isEmpty ? remote : value;
+}
+
+PhoneBook indexPhones(List<dynamic> rows) => PhoneBook(directory(rows));

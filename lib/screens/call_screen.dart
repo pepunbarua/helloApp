@@ -46,6 +46,8 @@ class _CallScreenState extends State<CallScreen> {
     final ActiveCallSession? current = widget.sipService.focusedCall;
     if (current == null) return const SizedBox.shrink();
 
+    final name = widget.sipService.phoneBook
+        .label(current.remoteNumber, current.remoteName);
     final bool isRingingIncoming = current.isIncoming &&
         !current.isAnswered &&
         (current.state == CallStateEnum.CALL_INITIATION ||
@@ -101,8 +103,8 @@ class _CallScreenState extends State<CallScreen> {
                         radius: 48,
                         backgroundColor: ZoiperTheme.mint.withOpacity(0.2),
                         child: Text(
-                          current.remoteName.isNotEmpty
-                              ? current.remoteName[0].toUpperCase()
+                          name.isNotEmpty
+                              ? name.characters.first.toUpperCase()
                               : '#',
                           style: const TextStyle(
                             fontSize: 36,
@@ -113,7 +115,9 @@ class _CallScreenState extends State<CallScreen> {
                       ),
                       const SizedBox(height: 18),
                       Text(
-                        current.remoteName,
+                        name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
                         style: const TextStyle(
                           fontSize: 26,
@@ -121,8 +125,7 @@ class _CallScreenState extends State<CallScreen> {
                           color: ZoiperTheme.textPrimary,
                         ),
                       ),
-                      if (current.remoteNumber !=
-                          current.remoteName) ...<Widget>[
+                      if (current.remoteNumber != name) ...<Widget>[
                         const SizedBox(height: 4),
                         Text(
                           current.remoteNumber,
@@ -200,7 +203,7 @@ class _CallScreenState extends State<CallScreen> {
               selectedColor: ZoiperTheme.mint,
               backgroundColor: ZoiperTheme.bgCard,
               label: Text(
-                '${c.remoteNumber}${c.isOnHold ? ' (Hold)' : ''}',
+                '${widget.sipService.phoneBook.label(c.remoteNumber, c.remoteName)}${c.isOnHold ? ' (Hold)' : ''}',
                 style: TextStyle(
                   color: selected ? Colors.white : ZoiperTheme.textPrimary,
                   fontSize: 12,

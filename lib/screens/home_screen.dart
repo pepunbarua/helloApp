@@ -1,6 +1,5 @@
 import 'dart:io';
 import 'dart:math' as math;
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -64,7 +63,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _readAlerts();
-    _load(ask: false);
+    if (Platform.isAndroid && sip.bookLoaded) {
+      people = sip.phoneBook.people;
+      _filter('');
+    } else {
+      _load(ask: false);
+    }
   }
 
   @override
@@ -77,8 +81,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && settings) _readAlerts();
-    if (state == AppLifecycleState.resumed && mounted && tab == 2) {
+    if (state == AppLifecycleState.resumed && mounted) {
       _load(ask: false);
+    }
+  }
+
+  Future<void> _allowContacts() async {
+    if (await Permission.contacts.isPermanentlyDenied) {
+      await openAppSettings();
+    } else if (mounted) {
+      await _load(ask: true);
     }
   }
 
@@ -89,22 +101,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       loadError = null;
     });
     try {
-      var access = await Permission.contacts.status;
-      if (ask && !access.isGranted) {
-        access = await Permission.contacts.request();
+      if (ask && !await Permission.contacts.isGranted) {
+        await Permission.contacts.request();
       }
       if (!mounted) return;
-      denied = !access.isGranted;
-      if (denied) {
-        people = null;
-        visible = [];
-        return;
-      }
-      final rows =
-          await phoneChannel.invokeListMethod<dynamic>('contacts') ?? [];
-      final result = await compute(directory, rows);
+      final allowed = await sip.refreshBook();
       if (!mounted) return;
-      people = result;
+      denied = !allowed;
+      people = allowed ? sip.phoneBook.people : null;
       _filter(search.text);
     } catch (_) {
       loadError = 'Could not load contacts. Please try again.';
@@ -307,6 +311,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         child: settings
                             ? _settings()
                             : Column(children: [
+                                if (denied &&
+                                    (tab == 1 ||
+                                        (tab == 0 && digits.isNotEmpty)))
+                                  TextButton.icon(
+                                    icon: const Icon(Icons.contacts_outlined,
+                                        size: 18),
+                                    label: const Text(
+                                        'Allow contacts to see names'),
+                                    onPressed: _allowContacts,
+                                  ),
                                 if (sip.callError != null ||
                                     sip.statusError != null)
                                   Padding(
@@ -353,6 +367,62 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       ])));
   }
 
+  Widget _suggestions(List<PhoneMatch> hits) {
+    return SizedBox(
+        height: 70,
+        child: ListView.separated(
+            key: ValueKey(digits),
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
+            itemCount: hits.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (_, index) {
+              final hit = hits[index];
+              return Material(
+                  color: panel,
+                  borderRadius: BorderRadius.circular(18),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => setState(() => digits = hit.number),
+                    child: Padding(
+                        padding: const EdgeInsets.only(left: 12, right: 4),
+                        child: Row(children: [
+                          CircleAvatar(
+                              radius: 17,
+                              backgroundColor: mint.withOpacity(.12),
+                              child: Text(
+                                  hit.name.characters.first.toUpperCase(),
+                                  style: const TextStyle(
+                                      color: mint,
+                                      fontWeight: FontWeight.w600))),
+                          const SizedBox(width: 10),
+                          SizedBox(
+                              width: 126,
+                              child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(hit.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.w600)),
+                                    Text(hit.number,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                            color: muted, fontSize: 13)),
+                                  ])),
+                          IconButton(
+                              tooltip: 'Call ${hit.name} · ${hit.number}',
+                              onPressed: () => _dial(hit.number),
+                              icon: const Icon(Icons.call_rounded,
+                                  color: mint, size: 21)),
+                        ])),
+                  ));
+            }));
+  }
+
   Widget _keypad() => LayoutBuilder(builder: (context, box) {
         const labels = [
           '',
@@ -368,9 +438,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           '+',
           ''
         ];
-        final h = math.max(415.0, box.maxHeight);
+        final hits =
+            digits.isEmpty ? <PhoneMatch>[] : sip.phoneBook.suggest(digits);
+        final h = math.max(455.0, box.maxHeight);
         final size =
-            math.min(82.0, math.min((h - 102) / 5, box.maxWidth / 3.8));
+            math.min(82.0, math.min((h - 171) / 5, box.maxWidth / 3.8));
         Widget key(int i) {
           final d = '123456789*0#'[i];
           return SizedBox.square(
@@ -442,6 +514,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                                               : 1,
                                                       fontWeight: FontWeight
                                                           .w500))))))),
+                          if (hits.isNotEmpty) _suggestions(hits),
                           for (int row = 0; row < 4; row++)
                             Padding(
                                 padding: const EdgeInsets.only(bottom: 10),
@@ -548,7 +621,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           final c = history[i], missed = c.direction == CallDirection.missed;
           final color = missed ? ZoiperTheme.accentRed : mint;
           final date = c.timestamp.toLocal();
-          final name = c.displayName.isEmpty ? c.number : c.displayName;
+          final name = sip.phoneBook.label(c.number, c.displayName);
           return ListTile(
               leading: CircleAvatar(
                   backgroundColor: color.withOpacity(.1),
@@ -563,7 +636,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   '${name == c.number ? "" : "${c.number} · "}${date.day}/${date.month} · ${TimeOfDay.fromDateTime(date).format(context)} · ${c.durationSeconds}s',
                   style: const TextStyle(color: muted)),
               trailing: const Icon(Icons.call_outlined, color: mint),
-              onTap: () => _dial(c.number));
+              onTap: () => _dial(remoteNumber(c.number)));
         });
   }
 
@@ -578,13 +651,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (denied) {
       return _empty(Icons.contacts_outlined,
           'Allow access to find and call people on this phone.',
-          action: 'Allow contacts', onTap: () async {
-        if (await Permission.contacts.isPermanentlyDenied) {
-          await openAppSettings();
-        } else {
-          await _load(ask: true);
-        }
-      });
+          action: 'Allow contacts', onTap: _allowContacts);
     }
     if (loadError != null) {
       return _empty(Icons.sync_problem, loadError!,

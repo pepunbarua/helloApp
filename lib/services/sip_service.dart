@@ -66,6 +66,39 @@ class ActiveCallSession {
 
 class SipService extends ChangeNotifier implements SipUaHelperListener {
   final keys = KeyFeedback();
+  PhoneBook _phoneBook = PhoneBook([]);
+  PhoneBook get phoneBook => _phoneBook;
+  Future<bool>? _loadingBook;
+  bool _bookLoaded = false;
+  bool get bookLoaded => _bookLoaded;
+
+  Future<bool> refreshBook() {
+    return _loadingBook ??= _readBook().whenComplete(() => _loadingBook = null);
+  }
+
+  Future<bool> _readBook() async {
+    final account = _account;
+    if (!Platform.isAndroid || account == null) return false;
+    final allowed = await Permission.contacts.isGranted;
+    final book = allowed
+        ? await compute(indexPhones,
+            await phoneChannel.invokeListMethod<dynamic>('contacts') ?? [])
+        : PhoneBook([]);
+    if (account != _account) return false;
+    _phoneBook = book;
+    _bookLoaded = allowed;
+    notifyListeners();
+    return allowed;
+  }
+
+  Future<void> _preloadBook() async {
+    try {
+      await refreshBook();
+    } catch (_) {
+      // A failed contacts query must never prevent SIP registration.
+    }
+  }
+
   PhoneExtension? _extension;
   String? callError;
   bool backgroundActive = false;
@@ -209,6 +242,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
       _isLoggedIn = true;
       _status = SipConnectionStatus.connecting;
       await _requestPermissions();
+      unawaited(_preloadBook());
       await _startSipRegistration(extension);
     } on AccountError catch (error) {
       _statusError = error.message;
@@ -257,6 +291,8 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
     final api = _account;
     _history = [];
     _contacts = [];
+    _phoneBook = PhoneBook([]);
+    _bookLoaded = false;
     _account = null;
     _isLoggedIn = false;
     _username = '';
@@ -708,7 +744,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
         callState.state != CallStateEnum.ENDED &&
         callState.state != CallStateEnum.FAILED) {
       final bool isIncoming = call.direction == Direction.incoming;
-      final String rawRemote = call.remote_identity ?? 'Unknown';
+      final String rawRemote = remoteNumber(call.remote_identity ?? 'Unknown');
       final String display = (call.remote_display_name ?? '').isNotEmpty
           ? call.remote_display_name!
           : rawRemote;
@@ -728,7 +764,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
       if (isIncoming) {
         await BackgroundService.instance.showIncomingCallNotification(
           callId: callId,
-          callerName: display,
+          callerName: phoneBook.label(rawRemote, display),
           callerNumber: rawRemote,
         );
       }
