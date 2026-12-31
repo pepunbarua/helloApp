@@ -12,6 +12,7 @@ import 'account_api.dart';
 import 'call_audio.dart';
 import 'background_service.dart';
 import 'phone.dart';
+import 'network_recovery.dart';
 
 enum SipConnectionStatus {
   disconnected,
@@ -105,12 +106,34 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
   bool backgroundActive = false;
   bool _retrying = false;
   Timer? _retry;
+  late final _network = NetworkRecovery(
+    () => _isLoggingIn || _retrying || hasCalls,
+    () => reconnect(fresh: true),
+  );
+
+  Future<void> _watchNetwork(bool enable) async {
+    if (!enable) _network.cancel();
+    if (kIsWeb || !Platform.isAndroid) return;
+    phoneChannel.setMethodCallHandler(enable
+        ? (call) async {
+            if (call.method == 'networkChanged' && _extension != null) {
+              _network.changed(call.arguments == true);
+            }
+          }
+        : null);
+    try {
+      await phoneChannel.invokeMethod<void>('watchNetwork', enable);
+    } catch (_) {
+      debugPrint('Network callback unavailable; using SIP recovery timer.');
+    }
+  }
+
   String _sipDomain = '';
   AccountApi? _account;
   String get _prefHistory => 'call_history.${_account!.accountKey}';
   String get _prefContacts => 'quick_contacts.${_account!.accountKey}';
 
-  final SIPUAHelper _helper = SIPUAHelper();
+  SIPUAHelper _helper = SIPUAHelper();
 
   String _username = '';
   bool _isInitializing = true;
@@ -149,6 +172,9 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
       }
     };
     BackgroundService.instance.onQuitRequested = () {
+      _retry?.cancel();
+      _extension = null;
+      unawaited(_watchNetwork(false));
       if (_helper.registered) {
         _helper.unregister(false);
       }
@@ -249,6 +275,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
       _status = SipConnectionStatus.connecting;
       await _requestPermissions();
       unawaited(_preloadBook());
+      await _watchNetwork(true);
       await _startSipRegistration(extension);
     } on AccountError catch (error) {
       _statusError = error.message;
@@ -265,6 +292,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
         _status = SipConnectionStatus.failed;
       }
       _isLoggingIn = false;
+      _network.flush();
       notifyListeners();
     }
     return _isLoggedIn;
@@ -272,6 +300,9 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
 
   Future<void> logout() async {
     if (_isLoggingIn || !_isLoggedIn) return;
+    _retry?.cancel();
+    _extension = null;
+    await _watchNetwork(false);
     for (final ActiveCallSession c in List<ActiveCallSession>.from(_calls)) {
       c.call.hangup();
       await c.disposeRenderer();
@@ -286,8 +317,6 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
     if (_helper.registered) {
       _helper.unregister(false);
     }
-    _retry?.cancel();
-    _extension = null;
     callError = null;
     backgroundActive = false;
     _helper.stop();
@@ -355,6 +384,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
 
     _scheduleRetry();
     await _helper.start(settings);
+    if (_extension != extension || backgroundActive) return;
     // Android requires microphone access before starting the call service.
     if (!kIsWeb &&
         Platform.isAndroid &&
@@ -370,14 +400,23 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
   }
 
   void _scheduleRetry() {
-    _retry?.cancel();
-    if (!_isLoggedIn) return;
-    _retry = Timer(const Duration(seconds: 35), () {
-      if (_isLoggedIn && !_helper.registered && !hasCalls) reconnect();
+    if (!_isLoggedIn || _extension == null || (_retry?.isActive ?? false)) {
+      return;
+    }
+    _retry = Timer(const Duration(seconds: 20), () {
+      if (!_isLoggedIn || _extension == null) return;
+      if (_helper.connected &&
+          _helper.registered &&
+          _status == SipConnectionStatus.registered) return;
+      if (hasCalls || _retrying || _isLoggingIn) {
+        _scheduleRetry();
+      } else {
+        unawaited(reconnect(fresh: true));
+      }
     });
   }
 
-  Future<void> reconnect() async {
+  Future<void> reconnect({bool fresh = false}) async {
     final extension = _extension;
     if (extension == null || _retrying || hasCalls || !_isLoggedIn) return;
     _retrying = true;
@@ -386,10 +425,16 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
     callError = null;
     notifyListeners();
     try {
-      if (_helper.connected && backgroundActive) {
+      if (!fresh && _helper.connected && backgroundActive) {
         _scheduleRetry();
         _helper.register();
       } else {
+        // A stale socket may still report registered after the default route
+        // changed. Isolate late disconnect events from the previous agent.
+        _retry?.cancel();
+        _helper.removeSipUaHelperListener(this);
+        _helper.stop();
+        _helper = SIPUAHelper()..addSipUaHelperListener(this);
         await _startSipRegistration(extension);
       }
     } catch (_) {
@@ -398,6 +443,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
       _scheduleRetry();
     } finally {
       _retrying = false;
+      _network.flush();
       notifyListeners();
     }
   }
@@ -672,7 +718,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
 
   @override
   void transportStateChanged(TransportState state) {
-    if (!_isLoggedIn) return;
+    if (!_isLoggedIn || _extension == null) return;
     if (state.state == TransportStateEnum.CONNECTING) {
       _status = SipConnectionStatus.connecting;
     } else if (state.state == TransportStateEnum.DISCONNECTED &&
@@ -686,7 +732,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
 
   @override
   void registrationStateChanged(RegistrationState state) {
-    if (!_isLoggedIn) return;
+    if (!_isLoggedIn || _extension == null) return;
     debugPrint(
         'Hello SIP registration: ${state.state?.name} ${state.cause?.status_code ?? ""}');
     switch (state.state) {
@@ -834,6 +880,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
         if (_calls.isEmpty) {
           await _audio.reset();
           _stopTicker();
+          _network.flush();
         }
         break;
       default:
@@ -856,6 +903,8 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
   void dispose() {
     BackgroundService.instance.cancelIncomingCallNotification();
     _retry?.cancel();
+    _extension = null;
+    unawaited(_watchNetwork(false));
     _stopTicker();
     _helper.removeSipUaHelperListener(this);
     super.dispose();

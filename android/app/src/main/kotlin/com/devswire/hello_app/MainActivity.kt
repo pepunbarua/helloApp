@@ -83,9 +83,13 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         IncomingAlerts.attach(this)
         val app = applicationContext
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hello/phone")
-            .setMethodCallHandler { call, result ->
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hello/phone")
+        channel.setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "watchNetwork" -> {
+                        NetworkWatch.watch(app, channel, call.arguments == true)
+                        result.success(null)
+                    }
                     "retain" -> {
                         retained = if (call.arguments == true) flutterEngine else null
                         result.success(null)
