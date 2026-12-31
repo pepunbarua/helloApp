@@ -64,7 +64,7 @@ class BackgroundService
   bool _initialized = false;
   static const int _incomingCallNotifId = 9001;
 
-  Future<void> init() async {
+  Future<void> init({bool background = false}) async {
     if (_initialized || kIsWeb) return;
     _initialized = true;
 
@@ -73,7 +73,7 @@ class BackgroundService
       await _initAndroidNotifications();
       _initAndroidForegroundTask();
     } else if (Platform.isWindows) {
-      await _initWindowsTrayAndWindow();
+      await _initWindowsTrayAndWindow(background);
     }
   }
 
@@ -289,7 +289,7 @@ class BackgroundService
     await _hideBanner();
   }
 
-  Future<void> _initWindowsTrayAndWindow() async {
+  Future<void> _initWindowsTrayAndWindow(bool background) async {
     await windowManager.ensureInitialized();
     const WindowOptions windowOptions = WindowOptions(
       size: Size(396, 704),
@@ -298,6 +298,7 @@ class BackgroundService
       title: 'Hello Devswire',
     );
     await windowManager.waitUntilReadyToShow(windowOptions, () async {
+      if (background) return;
       await windowManager.show();
       await windowManager.focus();
     });

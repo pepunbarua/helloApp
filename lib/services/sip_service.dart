@@ -107,6 +107,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
   bool backgroundActive = false;
   bool _retrying = false;
   Timer? _retry;
+  Timer? _restoreRetry;
   late final _network = NetworkRecovery(
     () => _isLoggingIn || _retrying || hasCalls,
     () => reconnect(fresh: true),
@@ -248,6 +249,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
   Future<bool> _authenticate(String? email, String? password, String? server,
       {required bool remember}) async {
     if (_isLoggingIn || _isLoggedIn) return false;
+    _restoreRetry?.cancel();
     _isLoggingIn = true;
     _statusError = null;
     notifyListeners();
@@ -298,6 +300,20 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
       debugPrint('Account platform error: ${error.code}');
       _statusError = 'Could not access local account settings.';
     } catch (error) {
+      // Network access can lag behind desktop sign-in. Retry only saved
+      // sessions after a transport failure, never an explicit login rejection.
+      if (server == null &&
+          !_isLoggedIn &&
+          (Platform.isWindows || Platform.isMacOS) &&
+          (error is SocketException ||
+              error is TimeoutException ||
+              error is HttpException)) {
+        _restoreRetry = Timer(const Duration(seconds: 20), () {
+          if (!_isLoggedIn && !_isLoggingIn) {
+            unawaited(_authenticate(null, null, null, remember: true));
+          }
+        });
+      }
       debugPrint('Account connection error: ${error.runtimeType}');
       _statusError = _isLoggedIn
           ? 'Could not connect your extension.'
@@ -919,6 +935,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
 
   @override
   void dispose() {
+    _restoreRetry?.cancel();
     BackgroundService.instance.cancelIncomingCallNotification();
     _retry?.cancel();
     _extension = null;

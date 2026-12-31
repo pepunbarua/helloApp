@@ -9,11 +9,12 @@ import 'services/sip_service.dart';
 import 'theme/zoiper_theme.dart';
 import 'theme/hello_mark.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   final SipService sipService = SipService();
   runApp(HelloSoftphoneApp(sipService: sipService));
-  await BackgroundService.instance.init();
+  await BackgroundService.instance
+      .init(background: args.contains('--background'));
   await sipService.initialize();
 }
 

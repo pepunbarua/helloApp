@@ -7,6 +7,7 @@ import '../models/call_record.dart';
 import '../services/phone.dart';
 import '../services/sip_service.dart';
 import '../theme/zoiper_theme.dart';
+import 'login_startup_tile.dart';
 
 const brand = ZoiperTheme.brand;
 const muted = ZoiperTheme.textSecondary;
@@ -758,6 +759,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 sip.keys.save();
               }),
         ])),
+        if (Platform.isMacOS || Platform.isWindows) ...[
+          const SizedBox(height: 18),
+          const LoginStartupTile(),
+        ],
         if (Platform.isAndroid) ...[
           const SizedBox(height: 18),
           Card(

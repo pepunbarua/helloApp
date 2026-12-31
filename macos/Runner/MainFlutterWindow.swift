@@ -1,4 +1,5 @@
 import Cocoa
+import ServiceManagement
 import FlutterMacOS
 
 class MainFlutterWindow: NSWindow {
@@ -26,6 +27,40 @@ class MainFlutterWindow: NSWindow {
     ring = nil
   }
 
+  private func loginItem(_ enable: Bool? = nil) throws -> String {
+    guard #available(macOS 13, *) else { return "unsupported" }
+    let service = SMAppService.mainApp
+    if let enable = enable {
+      if enable && service.status == .notRegistered {
+        try service.register()
+      } else if !enable && service.status != .notRegistered {
+        try service.unregister()
+      }
+    }
+    switch service.status {
+    case .enabled: return "enabled"
+    case .requiresApproval: return "approval"
+    case .notRegistered: return "disabled"
+    default: return "unavailable"
+    }
+  }
+
+  @objc private func finishLaunch() {
+    let event = NSAppleEventManager.shared().currentAppleEvent
+    let login = event?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue
+      == OSType(keyAELaunchedAsLogInItem)
+    let args = ProcessInfo.processInfo.arguments
+    if args.contains("--enable-login") {
+      do { NSLog("Login item: %@", try loginItem(true)) }
+      catch { NSLog("Login item registration failed: %@", error.localizedDescription) }
+    }
+    if login || args.contains("--background") {
+      orderOut(nil)
+    } else {
+      showPhone()
+    }
+  }
+
   private func installMenu(_ controller: FlutterViewController) {
     if #available(macOS 11, *) {
       item.button?.image = NSImage(systemSymbolName: "phone.fill", accessibilityDescription: "Hello Devswire")
@@ -45,6 +80,12 @@ class MainFlutterWindow: NSWindow {
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self = self else { result(nil); return }
       switch call.method {
+      case "launchAtLogin":
+        do { result(try self.loginItem(call.arguments as? Bool)) }
+        catch { result(FlutterError(code: "login_item", message: error.localizedDescription, details: nil)) }
+        return
+      case "loginSettings":
+        if #available(macOS 13, *) { SMAppService.openSystemSettingsLoginItems() }
       case "status":
         self.status.title = call.arguments as? String ?? "Connecting…"
         if self.activity == nil {
@@ -90,5 +131,7 @@ class MainFlutterWindow: NSWindow {
 
     super.awakeFromNib()
     installMenu(flutterViewController)
+    NotificationCenter.default.addObserver(self, selector: #selector(finishLaunch),
+      name: NSApplication.didFinishLaunchingNotification, object: nil)
   }
 }

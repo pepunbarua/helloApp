@@ -1,6 +1,7 @@
 #include "flutter_window.h"
 
 #include <optional>
+#include "login_startup.h"
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -25,11 +26,12 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  RegisterLoginStartup(flutter_controller_->engine()->messenger());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
-  flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
-  });
+  if (std::wstring(GetCommandLineW()).find(L" --background") == std::wstring::npos) {
+    flutter_controller_->engine()->SetNextFrameCallback([this]() { Show(); });
+  }
 
   // Flutter can complete the first frame before the "show window" callback is
   // registered. The following call ensures a frame is pending to ensure the
