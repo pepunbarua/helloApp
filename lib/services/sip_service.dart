@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sip_ua/sip_ua.dart';
 
 import '../models/call_record.dart';
+import 'account_api.dart';
 import 'background_service.dart';
 
 enum SipConnectionStatus {
@@ -63,18 +64,16 @@ class ActiveCallSession {
 }
 
 class SipService extends ChangeNotifier implements SipUaHelperListener {
-  static const String _wssUrl = 'wss://pbx-rad.devswire.com/ws';
-  static const String _sipDomain = 'pbx-rad.devswire.com';
-
-  static const String _prefUsername = 'sip_username';
-  static const String _prefPassword = 'sip_password';
-  static const String _prefHistory = 'call_history';
-  static const String _prefContacts = 'quick_contacts';
+  String _sipDomain = '';
+  AccountApi? _account;
+  String get _prefHistory => 'call_history.${_account!.accountKey}';
+  String get _prefContacts => 'quick_contacts.${_account!.accountKey}';
 
   final SIPUAHelper _helper = SIPUAHelper();
 
   String _username = '';
-  String _password = '';
+  bool _isInitializing = true;
+  bool get isInitializing => _isInitializing;
   bool _isLoggedIn = false;
   bool _isLoggingIn = false;
   SipConnectionStatus _status = SipConnectionStatus.disconnected;
@@ -147,89 +146,81 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
   }
 
   Future<void> initialize() async {
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
-    final String? rawHistory = prefs.getString(_prefHistory);
-    if (rawHistory != null) {
-      _history = CallRecord.decodeList(rawHistory);
-    }
-    final String? rawContacts = prefs.getString(_prefContacts);
-    if (rawContacts != null) {
-      _contacts = QuickContact.decodeList(rawContacts);
-    }
-
-    final String savedUser = prefs.getString(_prefUsername) ?? '';
-    final String savedPass = prefs.getString(_prefPassword) ?? '';
-    if (savedUser.isNotEmpty && savedPass.isNotEmpty) {
-      _username = savedUser;
-      _password = savedPass;
-      _isLoggedIn = true;
-      notifyListeners();
-      await _startSipRegistration();
-    } else {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('sip_username');
+      await prefs.remove('sip_password');
+      if (AccountApi.defaultUrl.isNotEmpty) {
+        await _authenticate(null, null, null, remember: true);
+      }
+    } catch (_) {
+      _statusError = 'Could not restore your session. Please sign in again.';
+    } finally {
+      _isInitializing = false;
       notifyListeners();
     }
   }
 
-  Future<bool> login(String username, String password) async {
-    final String cleanUser = username.trim();
-    final String cleanPass = password.trim();
-    if (cleanUser.isEmpty || cleanPass.isEmpty) {
-      _statusError = 'Please enter both username and password.';
+  Future<bool> login(String email, String password) async {
+    if (AccountApi.defaultUrl.isEmpty) {
+      _statusError = 'Sign-in is not configured for this build.';
       notifyListeners();
       return false;
     }
+    return _authenticate(email, password, AccountApi.defaultUrl, remember: false);
+  }
 
+  Future<bool> _authenticate(String? email, String? password, String? server,
+      {required bool remember}) async {
+    if (_isLoggingIn || _isLoggedIn) return false;
     _isLoggingIn = true;
     _statusError = null;
-    _username = cleanUser;
-    _password = cleanPass;
     notifyListeners();
-
-    await _requestPermissions();
-    await _startSipRegistration();
-
-    final Completer<bool> completer = Completer<bool>();
-    late void Function() listener;
-    Timer? timeoutTimer;
-
-    listener = () {
-      if (_status == SipConnectionStatus.registered) {
-        timeoutTimer?.cancel();
-        removeListener(listener);
-        if (!completer.isCompleted) completer.complete(true);
-      } else if (_status == SipConnectionStatus.failed) {
-        timeoutTimer?.cancel();
-        removeListener(listener);
-        if (!completer.isCompleted) completer.complete(false);
+    AccountApi? api;
+    try {
+      if (server == null) {
+        api = await AccountApi.saved();
+        if (api == null) return false;
+      } else {
+        await AccountApi.forget();
+        api = AccountApi(server);
       }
-    };
-
-    addListener(listener);
-    timeoutTimer = Timer(const Duration(seconds: 12), () {
-      removeListener(listener);
-      if (!completer.isCompleted) {
-        _status = SipConnectionStatus.failed;
-        _statusError ??= 'Registration timed out. Check your connection.';
-        completer.complete(false);
-      }
-    });
-
-    final bool ok = await completer.future;
-    _isLoggingIn = false;
-    if (ok) {
+      final extension = server == null
+          ? await api.me()
+          : await api.login(email!, password!, remember: remember);
+      final prefs = await SharedPreferences.getInstance();
+      _account = api;
+      _history = CallRecord.decodeList(prefs.getString(_prefHistory) ?? '[]');
+      _contacts = QuickContact.decodeList(prefs.getString(_prefContacts) ?? '[]');
+      if (remember) await api.remember();
+      _username = extension.number;
+      _sipDomain = extension.domain;
       _isLoggedIn = true;
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_prefUsername, cleanUser);
-      await prefs.setString(_prefPassword, cleanPass);
-    } else {
-      _isLoggedIn = false;
-      _helper.stop();
+      _status = SipConnectionStatus.connecting;
+      await _requestPermissions();
+      await _startSipRegistration(extension);
+    } on AccountError catch (error) {
+      _statusError = error.message;
+      if (server == null) await AccountApi.forget();
+    } catch (_) {
+      _statusError = _isLoggedIn
+          ? 'Could not connect your extension.'
+          : 'Could not complete account login. Check the server and network.';
+    } finally {
+      if (!_isLoggedIn) {
+        _account = null;
+        await api?.logout();
+      } else if (_statusError != null) {
+        _status = SipConnectionStatus.failed;
+      }
+      _isLoggingIn = false;
+      notifyListeners();
     }
-    notifyListeners();
-    return ok;
+    return _isLoggedIn;
   }
 
   Future<void> logout() async {
+    if (_isLoggingIn || !_isLoggedIn) return;
     for (final ActiveCallSession c in List<ActiveCallSession>.from(_calls)) {
       c.call.hangup();
       await c.disposeRenderer();
@@ -244,15 +235,29 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
     }
     _helper.stop();
 
+    final api = _account;
+    _history = [];
+    _contacts = [];
+    _account = null;
     _isLoggedIn = false;
     _username = '';
-    _password = '';
+    _sipDomain = '';
     _status = SipConnectionStatus.disconnected;
     _statusError = null;
 
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_prefUsername);
-    await prefs.remove(_prefPassword);
+    _isLoggingIn = true;
+    notifyListeners();
+    try {
+      await AccountApi.forget();
+      if (await api?.logout() == false) {
+        _statusError = 'Signed out locally. Server logout could not be confirmed.';
+      }
+    } catch (_) {
+      await api?.logout();
+      _statusError = 'Could not remove the saved session. Clear app storage.';
+    } finally {
+      _isLoggingIn = false;
+    }
     await BackgroundService.instance.stopBackgroundService();
     notifyListeners();
   }
@@ -265,21 +270,14 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
     }
   }
 
-  Future<void> _startSipRegistration() async {
-    await _requestPermissions();
-    _status = SipConnectionStatus.connecting;
-    _statusError = null;
-    notifyListeners();
-
-    final String wsUser =
-        _username.endsWith('_ws') ? _username : '${_username}_ws';
-
+  Future<void> _startSipRegistration(PhoneExtension extension) async {
+    final wsUser = extension.authUser;
     final UaSettings settings = UaSettings()
       ..transportType = TransportType.WS
-      ..webSocketUrl = _wssUrl
+      ..webSocketUrl = extension.socket
       ..uri = 'sip:$wsUser@$_sipDomain'
       ..authorizationUser = wsUser
-      ..password = _password
+      ..password = extension.secret
       ..displayName = _username
       ..userAgent = 'HelloSoftphone/1.0'
       ..dtmfMode = DtmfMode.RFC2833
@@ -292,6 +290,10 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
       ];
 
     await _helper.start(settings);
+    // Android requires microphone access before starting the call service.
+    if (!kIsWeb && Platform.isAndroid && !await Permission.microphone.isGranted) {
+      return;
+    }
     await BackgroundService.instance
         .startBackgroundService('Connecting as $_username...');
   }
@@ -540,11 +542,13 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
       _history = _history.sublist(0, 100);
     }
     final SharedPreferences prefs = await SharedPreferences.getInstance();
+    if (_account == null) return;
     await prefs.setString(_prefHistory, CallRecord.encodeList(_history));
   }
 
   Future<void> _saveContacts() async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
+    if (_account == null) return;
     await prefs.setString(_prefContacts, QuickContact.encodeList(_contacts));
   }
 
@@ -593,7 +597,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
     if (session == null &&
         callState.state != CallStateEnum.ENDED &&
         callState.state != CallStateEnum.FAILED) {
-      final bool isIncoming = call.direction == 'INCOMING';
+      final bool isIncoming = call.direction == Direction.incoming;
       final String rawRemote = call.remote_identity ?? 'Unknown';
       final String display = (call.remote_display_name ?? '').isNotEmpty
           ? call.remote_display_name!
@@ -623,7 +627,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
 
     switch (callState.state) {
       case CallStateEnum.STREAM:
-        if (callState.originator == 'remote' && callState.stream != null) {
+        if (callState.originator == Originator.remote && callState.stream != null) {
           session.remoteStream = callState.stream;
           session.remoteRenderer.srcObject = callState.stream;
         }

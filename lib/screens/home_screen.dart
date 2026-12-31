@@ -86,7 +86,7 @@ class _HomeScreenState extends State<HomeScreen> {
       case SipConnectionStatus.connecting:
         return 'Connecting...';
       case SipConnectionStatus.failed:
-        return 'Auth Failed';
+        return 'Extension failed';
       case SipConnectionStatus.disconnected:
         return 'Disconnected';
     }

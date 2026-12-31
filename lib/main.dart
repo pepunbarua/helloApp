@@ -12,8 +12,8 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await BackgroundService.instance.init();
   final SipService sipService = SipService();
-  await sipService.initialize();
   runApp(HelloSoftphoneApp(sipService: sipService));
+  await sipService.initialize();
 }
 
 class HelloSoftphoneApp extends StatelessWidget {
@@ -31,6 +31,11 @@ class HelloSoftphoneApp extends StatelessWidget {
         home: ListenableBuilder(
           listenable: sipService,
           builder: (BuildContext context, _) {
+            if (sipService.isInitializing) {
+              return const Scaffold(
+                body: Center(child: CircularProgressIndicator()),
+              );
+            }
             if (!sipService.isLoggedIn) {
               return LoginScreen(sipService: sipService);
             }
