@@ -30,11 +30,40 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool loading = false, denied = false, settings = false;
   String? loadError;
   bool placing = false;
+  String _ringtone = 'Phone default';
+  bool _fullScreen = false;
+  bool _canConfigure = false;
+
+  Future<void> _readAlerts() async {
+    if (!Platform.isAndroid) return;
+    try {
+      final values =
+          await phoneChannel.invokeMapMethod<String, dynamic>('ringSettings');
+      if (values == null || !mounted) return;
+      setState(() {
+        _ringtone = values['title'] as String;
+        _fullScreen = values['allowed'] == true;
+        _canConfigure = values['configurable'] == true;
+      });
+    } on PlatformException {
+      if (mounted && settings) message('Call settings are unavailable.');
+    }
+  }
+
+  Future<void> _alertAction(String method) async {
+    try {
+      await phoneChannel.invokeMethod<void>(method);
+      if (method == 'ringDefault') await _readAlerts();
+    } on PlatformException {
+      if (mounted) message('Open Android sound or notification settings.');
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _readAlerts();
     _load(ask: false);
   }
 
@@ -47,6 +76,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && settings) _readAlerts();
     if (state == AppLifecycleState.resumed && mounted && tab == 2) {
       _load(ask: false);
     }
@@ -92,6 +122,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     final all = people ?? [];
     visible = query.isEmpty ? all : all.where((p) => p.matches(query)).toList();
+  }
+
+  void _erase({bool all = false}) {
+    if (digits.isEmpty) return;
+    sip.keys.vibrate();
+    setState(() => digits = all ? '' : digits.substring(0, digits.length - 1));
   }
 
   void _type(String d) {
@@ -461,22 +497,28 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                     SizedBox.square(
                                         dimension: size,
                                         child: Center(
-                                            child: GestureDetector(
-                                                onLongPress: () =>
-                                                    setState(() => digits = ''),
-                                                child: IconButton(
-                                                    tooltip: 'Backspace',
-                                                    color: muted,
-                                                    onPressed: digits.isEmpty
-                                                        ? null
-                                                        : () => setState(() =>
-                                                            digits =
-                                                                digits.substring(
-                                                                    0,
-                                                                    digits.length -
-                                                                        1)),
-                                                    icon: const Icon(Icons
-                                                        .backspace_outlined))))),
+                                            child: Tooltip(
+                                          message: 'Backspace',
+                                          triggerMode:
+                                              TooltipTriggerMode.manual,
+                                          child: InkResponse(
+                                            enableFeedback: false,
+                                            onTap: digits.isEmpty
+                                                ? null
+                                                : () => _erase(),
+                                            onLongPress: digits.isEmpty
+                                                ? null
+                                                : () => _erase(all: true),
+                                            child: Padding(
+                                              padding: const EdgeInsets.all(14),
+                                              child: Icon(
+                                                  Icons.backspace_outlined,
+                                                  color: digits.isEmpty
+                                                      ? muted.withOpacity(.45)
+                                                      : muted),
+                                            ),
+                                          ),
+                                        ))),
                                   ])),
                         ])))));
       });
@@ -628,6 +670,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               value: sip.keys.haptic,
               onChanged: (v) {
                 setState(() => sip.keys.haptic = v);
+                if (v) sip.keys.vibrate();
                 sip.keys.save();
               }),
           SwitchListTile(
@@ -643,6 +686,27 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           const SizedBox(height: 18),
           Card(
               child: Column(children: [
+            ListTile(
+              leading: const Icon(Icons.music_note_rounded),
+              title: const Text('Call ringtone'),
+              subtitle: Text(_ringtone),
+              onTap: () => _alertAction('ringPick'),
+              trailing: IconButton(
+                tooltip: 'Use phone default',
+                icon: const Icon(Icons.restore_rounded),
+                onPressed: () => _alertAction('ringDefault'),
+              ),
+            ),
+            if (_canConfigure)
+              ListTile(
+                leading: const Icon(Icons.fullscreen_rounded),
+                title: const Text('Full-screen calls'),
+                subtitle: Text(_fullScreen
+                    ? 'Allowed on the lock screen'
+                    : 'Tap to allow full-screen call alerts'),
+                trailing: const Icon(Icons.open_in_new_rounded, size: 18),
+                onTap: () => _alertAction('ringFullScreen'),
+              ),
             ListTile(
                 leading: const Icon(Icons.notifications_outlined),
                 title: const Text('Background calls'),

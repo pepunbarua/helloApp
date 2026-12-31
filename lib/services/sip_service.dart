@@ -236,6 +236,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
       c.call.hangup();
       await c.disposeRenderer();
     }
+    await BackgroundService.instance.cancelIncomingCallNotification();
     _calls.clear();
     _focusedCallId = null;
     _isConferenceMode = false;
@@ -399,7 +400,9 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
   Future<void> answerCall(String callId) async {
     final ActiveCallSession? session = _findSession(callId);
     if (session == null) return;
+    await BackgroundService.instance.cancelIncomingCallNotification(callId);
     await _requestPermissions();
+    if (_findSession(callId) != session || session.isAnswered) return;
 
     // Put other active calls on hold
     for (final ActiveCallSession c in _calls) {
@@ -412,15 +415,15 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
     session.isAnswered = true;
     session.call.answer(_helper.buildCallOptions(true));
     _focusedCallId = callId;
-    await BackgroundService.instance.cancelIncomingCallNotification();
     notifyListeners();
   }
 
   void hangupCall(String callId) {
     final ActiveCallSession? session = _findSession(callId);
     if (session == null) return;
+    debugPrint('Hello SIP: local hangup requested');
+    BackgroundService.instance.cancelIncomingCallNotification(callId);
     session.call.hangup();
-    BackgroundService.instance.cancelIncomingCallNotification();
   }
 
   void toggleMute(String callId) {
@@ -641,6 +644,8 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
   @override
   void registrationStateChanged(RegistrationState state) {
     if (!_isLoggedIn) return;
+    debugPrint(
+        'Hello SIP registration: ${state.state?.name} ${state.cause?.status_code ?? ""}');
     switch (state.state) {
       case RegistrationStateEnum.REGISTERED:
         _retry?.cancel();
@@ -679,13 +684,17 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
   Future<void> _events = Future.value();
   @override
   void callStateChanged(Call call, CallState callState) {
+    // Keep release diagnostics free of numbers, SDP, and authorization headers.
+    debugPrint(
+        'Hello SIP event: ${call.direction?.name} ${callState.state.name} ${callState.cause?.status_code ?? ""}');
     final owner = _account;
     _events = _events.then((_) async {
       if (owner != null && owner == _account) {
         await _processCall(call, callState);
       }
     }).catchError((Object error) {
-      callError = 'Call event failed (${error.runtimeType}).';
+      callError ??=
+          'Call ${callState.state.name.toLowerCase()} failed (${error.runtimeType}).';
       notifyListeners();
     });
   }
@@ -718,6 +727,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
 
       if (isIncoming) {
         await BackgroundService.instance.showIncomingCallNotification(
+          callId: callId,
           callerName: display,
           callerNumber: rawRemote,
         );
@@ -748,7 +758,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
       case CallStateEnum.CONFIRMED:
         session.connectedAt ??= DateTime.now();
         _startTicker();
-        await BackgroundService.instance.cancelIncomingCallNotification();
+        await BackgroundService.instance.cancelIncomingCallNotification(callId);
         break;
       case CallStateEnum.HOLD:
         session.isOnHold = true;
@@ -764,6 +774,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
         break;
       case CallStateEnum.ENDED:
       case CallStateEnum.FAILED:
+        await BackgroundService.instance.cancelIncomingCallNotification(callId);
         await _recordCallEnd(session);
         await session.disposeRenderer();
         _calls.removeWhere((ActiveCallSession c) => c.id == callId);
@@ -776,7 +787,6 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
         if (_calls.isEmpty) {
           _isSpeakerOn = false;
           _stopTicker();
-          await BackgroundService.instance.cancelIncomingCallNotification();
         }
         break;
       default:
@@ -797,6 +807,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
 
   @override
   void dispose() {
+    BackgroundService.instance.cancelIncomingCallNotification();
     _retry?.cancel();
     _stopTicker();
     _helper.removeSipUaHelperListener(this);

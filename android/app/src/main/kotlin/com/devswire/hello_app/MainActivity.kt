@@ -1,8 +1,14 @@
 package com.devswire.hello_app
 
 import android.content.Context
+import android.content.Intent
 import android.media.AudioManager
 import android.media.ToneGenerator
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.media.AudioAttributes
 import android.os.Handler
 import android.os.Looper
 import android.provider.ContactsContract.CommonDataKinds.Phone
@@ -19,6 +25,26 @@ class MainActivity : FlutterActivity() {
         private var tones: ToneGenerator? = null
         private val main = Handler(Looper.getMainLooper())
         private val release = Runnable { tones?.release(); tones = null }
+
+        @Suppress("DEPRECATION")
+        private fun vibrateKey(context: Context): Boolean {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                context.getSystemService(VibratorManager::class.java).defaultVibrator
+            } else {
+                context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            }
+            if (!vibrator.hasVibrator()) return false
+            val attributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createOneShot(32, 210), attributes)
+            } else {
+                vibrator.vibrate(32L, attributes)
+            }
+            return true
+        }
 
         private fun readPhones(context: Context, result: MethodChannel.Result) {
             thread(name = "phone-directory") {
@@ -44,8 +70,18 @@ class MainActivity : FlutterActivity() {
     override fun provideFlutterEngine(context: Context): FlutterEngine? = retained
     override fun shouldDestroyEngineWithHost(): Boolean = retained == null
 
+    @Deprecated("Required by FlutterActivity")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == IncomingAlerts.PICK_RINGTONE) {
+            if (resultCode == RESULT_OK) IncomingAlerts.saveChoice(applicationContext, data)
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        IncomingAlerts.attach(this)
         val app = applicationContext
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hello/phone")
             .setMethodCallHandler { call, result ->
@@ -55,6 +91,7 @@ class MainActivity : FlutterActivity() {
                         result.success(null)
                     }
                     "contacts" -> readPhones(app, result)
+                    "haptic" -> result.success(runCatching { vibrateKey(app) }.getOrDefault(false))
                     "tone" -> {
                         val key = "0123456789*#".indexOf(call.arguments as String)
                         if (key >= 0) {
@@ -67,7 +104,7 @@ class MainActivity : FlutterActivity() {
                         }
                         result.success(null)
                     }
-                    else -> result.notImplemented()
+                    else -> IncomingAlerts.handle(app, call.method, result)
                 }
             }
     }

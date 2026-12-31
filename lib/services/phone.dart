@@ -55,8 +55,22 @@ class KeyFeedback {
     await prefs.setBool('keySound', sound);
   }
 
+  Future<void> vibrate() async {
+    if (!haptic) return;
+    if (Platform.isAndroid) {
+      try {
+        if (await phoneChannel.invokeMethod<bool>('haptic') == true) return;
+      } on PlatformException {
+        // Fall back to Android's view feedback on unsupported hardware.
+      } on MissingPluginException {
+        // The native channel is unavailable in a detached engine.
+      }
+    }
+    await HapticFeedback.mediumImpact();
+  }
+
   void press(String digit) {
-    if (haptic) HapticFeedback.lightImpact();
+    vibrate();
     if (sound) {
       if (Platform.isAndroid) {
         phoneChannel.invokeMethod<void>('tone', digit);

@@ -5,9 +5,17 @@ import 'package:hello_app/services/phone.dart';
 import 'package:hello_app/services/sip_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+class _Keys extends KeyFeedback {
+  int pulses = 0;
+  @override
+  Future<void> vibrate() async {
+    if (haptic) pulses++;
+  }
+}
+
 class _Device extends Fake implements SipService {
   @override
-  final keys = KeyFeedback();
+  final _Keys keys = _Keys();
   @override
   SipConnectionStatus get status => SipConnectionStatus.registered;
   @override
@@ -31,6 +39,19 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(360, 720));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(MaterialApp(home: HomeScreen(sipService: device)));
+    for (final digit in '101'.split('')) {
+      await tester.tap(find.text(digit));
+      await tester.pump();
+    }
+    final before = device.keys.pulses;
+    await tester.tap(find.byTooltip('Backspace'));
+    await tester.pump();
+    expect(find.text('10'), findsOneWidget);
+    expect(device.keys.pulses, before + 1);
+    await tester.longPress(find.byTooltip('Backspace'));
+    await tester.pump();
+    expect(find.text('Enter a number'), findsOneWidget);
+    expect(device.keys.pulses, before + 2);
     for (final digit in '101'.split('')) {
       await tester.tap(find.text(digit));
       await tester.pump();

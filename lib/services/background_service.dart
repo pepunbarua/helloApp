@@ -1,12 +1,14 @@
 import 'dart:io';
-import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
+
+import 'phone.dart';
 
 @pragma('vm:entry-point')
 void startForegroundCallback() {
@@ -24,7 +26,8 @@ class _KeepAliveTaskHandler extends TaskHandler {
   Future<void> onDestroy(DateTime timestamp) async {}
 }
 
-class BackgroundService with TrayListener, WindowListener {
+class BackgroundService
+    with TrayListener, WindowListener, WidgetsBindingObserver {
   BackgroundService._internal();
   static final BackgroundService instance = BackgroundService._internal();
 
@@ -35,6 +38,28 @@ class BackgroundService with TrayListener, WindowListener {
   VoidCallback? onDeclineFromNotification;
   VoidCallback? onQuitRequested;
 
+  String? _ringingId;
+  String _ringingLabel = '';
+  bool _notificationPosted = false;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!Platform.isAndroid || _ringingId == null) return;
+    if (state == AppLifecycleState.resumed) {
+      _hideBanner();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      _postIncoming();
+    }
+  }
+
+  Future<void> _hideBanner() async {
+    if (!_notificationPosted) return;
+    _notificationPosted = false;
+    await _notificationAction(
+        () => _notifications.cancel(_incomingCallNotifId));
+  }
+
   bool _initialized = false;
   static const int _incomingCallNotifId = 9001;
 
@@ -43,6 +68,7 @@ class BackgroundService with TrayListener, WindowListener {
     _initialized = true;
 
     if (Platform.isAndroid) {
+      WidgetsBinding.instance.addObserver(this);
       await _initAndroidNotifications();
       _initAndroidForegroundTask();
     } else if (Platform.isWindows) {
@@ -60,6 +86,7 @@ class BackgroundService with TrayListener, WindowListener {
     await _notifications.initialize(
       initSettings,
       onDidReceiveNotificationResponse: (NotificationResponse response) {
+        if (_ringingId == null || response.payload != _ringingId) return;
         if (response.actionId == 'answer_call') {
           onAnswerFromNotification?.call();
         } else if (response.actionId == 'decline_call') {
@@ -69,11 +96,11 @@ class BackgroundService with TrayListener, WindowListener {
     );
 
     const AndroidNotificationChannel callChannel = AndroidNotificationChannel(
-      'hello_incoming_calls',
+      'hello_call_alerts_v2',
       'Incoming Calls',
       description: 'High priority incoming SIP call alerts',
       importance: Importance.max,
-      playSound: true,
+      playSound: false,
       enableVibration: true,
     );
 
@@ -155,6 +182,7 @@ class BackgroundService with TrayListener, WindowListener {
   }
 
   Future<void> showIncomingCallNotification({
+    required String callId,
     required String callerName,
     required String callerNumber,
   }) async {
@@ -166,48 +194,80 @@ class BackgroundService with TrayListener, WindowListener {
       return;
     }
 
-    if (Platform.isAndroid) {
-      final AndroidNotificationDetails androidDetails =
-          AndroidNotificationDetails(
-        'hello_incoming_calls',
-        'Incoming Calls',
-        channelDescription: 'High priority incoming SIP call alerts',
-        importance: Importance.max,
-        priority: Priority.max,
-        category: AndroidNotificationCategory.call,
-        fullScreenIntent: true,
-        ongoing: true,
-        autoCancel: false,
-        actions: const <AndroidNotificationAction>[
-          AndroidNotificationAction(
-            'answer_call',
-            'Answer',
-            showsUserInterface: true,
-          ),
-          AndroidNotificationAction(
-            'decline_call',
-            'Decline',
-            showsUserInterface: true,
-            cancelNotification: true,
-          ),
-        ],
-      );
-
-      final String title = callerName.isNotEmpty ? callerName : callerNumber;
-      await _notifications.show(
-        _incomingCallNotifId,
-        'Incoming Call',
-        '$title ($callerNumber)',
-        NotificationDetails(android: androidDetails),
-      );
+    if (!Platform.isAndroid) return;
+    _ringingId = callId;
+    _ringingLabel = callerName.isEmpty || callerName == callerNumber
+        ? callerNumber
+        : '$callerName ($callerNumber)';
+    await _notificationAction(
+        () => phoneChannel.invokeMethod<void>('ringStart'));
+    if (_ringingId == callId &&
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      await _postIncoming();
     }
   }
 
-  Future<void> cancelIncomingCallNotification() async {
-    if (kIsWeb) return;
-    if (Platform.isAndroid) {
-      await _notifications.cancel(_incomingCallNotifId);
+  Future<void> _postIncoming() async {
+    final id = _ringingId;
+    if (id == null || _notificationPosted) return;
+    _notificationPosted = true;
+    final AndroidNotificationDetails androidDetails =
+        AndroidNotificationDetails(
+      'hello_call_alerts_v2',
+      'Incoming Calls',
+      channelDescription: 'High priority incoming SIP call alerts',
+      importance: Importance.max,
+      priority: Priority.max,
+      category: AndroidNotificationCategory.call,
+      fullScreenIntent: true,
+      playSound: false,
+      onlyAlertOnce: true,
+      timeoutAfter: 120000,
+      ongoing: true,
+      autoCancel: false,
+      actions: const <AndroidNotificationAction>[
+        AndroidNotificationAction(
+          'answer_call',
+          'Answer',
+          showsUserInterface: true,
+        ),
+        AndroidNotificationAction(
+          'decline_call',
+          'Decline',
+          showsUserInterface: true,
+          cancelNotification: true,
+        ),
+      ],
+    );
+
+    await _notificationAction(() => _notifications.show(
+          _incomingCallNotifId,
+          'Incoming call',
+          _ringingLabel,
+          NotificationDetails(android: androidDetails),
+          payload: id,
+        ));
+  }
+
+  // Android notification failures must not interrupt the SIP event queue.
+  Future<void> _notificationAction(Future<void> Function() action) async {
+    try {
+      await action();
+    } on PlatformException catch (error) {
+      debugPrint('Call notification failed: ${error.code}');
+    } on MissingPluginException {
+      debugPrint('Call notification channel unavailable');
     }
+  }
+
+  Future<void> cancelIncomingCallNotification([String? callId]) async {
+    if (kIsWeb || !Platform.isAndroid || _ringingId == null) return;
+    if (callId != null && _ringingId != callId) return;
+    _ringingId = null;
+    _ringingLabel = '';
+    await _notificationAction(
+        () => phoneChannel.invokeMethod<void>('ringStop'));
+    await _hideBanner();
   }
 
   Future<void> _initWindowsTrayAndWindow() async {
