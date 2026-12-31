@@ -2,6 +2,79 @@ import Cocoa
 import FlutterMacOS
 
 class MainFlutterWindow: NSWindow {
+  private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+  private let status = NSMenuItem(title: "Signed out", action: nil, keyEquivalent: "")
+  private var activity: NSObjectProtocol?
+  private var ring: NSSound?
+  private var timeout: Timer?
+
+  // Preserve the Flutter controller and its SIP connection on red close / Cmd-W.
+  override func close() {
+    orderOut(nil)
+  }
+
+  @objc func showPhone() {
+    if isMiniaturized { deminiaturize(nil) }
+    makeKeyAndOrderFront(nil)
+    NSApp.activate(ignoringOtherApps: true)
+  }
+
+  private func stopRing() {
+    timeout?.invalidate()
+    timeout = nil
+    ring?.stop()
+    ring = nil
+  }
+
+  private func installMenu(_ controller: FlutterViewController) {
+    if #available(macOS 11, *) {
+      item.button?.image = NSImage(systemSymbolName: "phone.fill", accessibilityDescription: "Hello Devswire")
+    } else {
+      item.button?.title = "☎"
+    }
+    item.button?.toolTip = "Hello Devswire"
+    let menu = NSMenu()
+    menu.addItem(status)
+    menu.addItem(.separator())
+    let open = menu.addItem(withTitle: "Open Hello Devswire", action: #selector(showPhone), keyEquivalent: "")
+    open.target = self
+    menu.addItem(withTitle: "Quit Hello Devswire", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
+    item.menu = menu
+
+    let channel = FlutterMethodChannel(name: "hello/mac", binaryMessenger: controller.engine.binaryMessenger)
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else { result(nil); return }
+      switch call.method {
+      case "status":
+        self.status.title = call.arguments as? String ?? "Connecting…"
+        if self.activity == nil {
+          self.activity = ProcessInfo.processInfo.beginActivity(
+            options: .userInitiatedAllowingIdleSystemSleep, reason: "Receive incoming SIP calls")
+        }
+      case "logout":
+        self.stopRing()
+        if let activity = self.activity { ProcessInfo.processInfo.endActivity(activity) }
+        self.activity = nil
+        self.status.title = "Signed out"
+      case "incoming":
+        self.showPhone()
+        self.stopRing()
+        self.ring = NSSound(named: NSSound.Name("Glass"))
+        self.ring?.loops = true
+        self.ring?.play()
+        self.timeout = Timer.scheduledTimer(withTimeInterval: 120, repeats: false) { [weak self] _ in
+          self?.stopRing()
+        }
+      case "stopRing":
+        self.stopRing()
+      default:
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      result(nil)
+    }
+  }
+
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     self.contentViewController = flutterViewController
@@ -16,5 +89,6 @@ class MainFlutterWindow: NSWindow {
     RegisterGeneratedPlugins(registry: flutterViewController)
 
     super.awakeFromNib()
+    installMenu(flutterViewController)
   }
 }

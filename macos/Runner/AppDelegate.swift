@@ -4,6 +4,14 @@ import FlutterMacOS
 @main
 class AppDelegate: FlutterAppDelegate {
   override func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-    return true
+    return false
+  }
+
+  override func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    guard let phone = sender.windows.compactMap({ $0 as? MainFlutterWindow }).first else {
+      return true
+    }
+    phone.showPhone()
+    return false
   }
 }

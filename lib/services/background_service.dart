@@ -29,6 +29,7 @@ class _KeepAliveTaskHandler extends TaskHandler {
 class BackgroundService
     with TrayListener, WindowListener, WidgetsBindingObserver {
   BackgroundService._internal();
+  static const _mac = MethodChannel('hello/mac');
   static final BackgroundService instance = BackgroundService._internal();
 
   final FlutterLocalNotificationsPlugin _notifications =
@@ -155,6 +156,9 @@ class BackgroundService
       }
     } else if (Platform.isWindows) {
       await updateWindowsTrayStatus(statusText);
+    } else if (Platform.isMacOS) {
+      await _notificationAction(
+          () => _mac.invokeMethod<void>('status', statusText));
     }
     return true;
   }
@@ -171,6 +175,9 @@ class BackgroundService
       }
     } else if (Platform.isWindows) {
       await updateWindowsTrayStatus(statusText);
+    } else if (Platform.isMacOS) {
+      await _notificationAction(
+          () => _mac.invokeMethod<void>('status', statusText));
     }
   }
 
@@ -178,6 +185,9 @@ class BackgroundService
     if (kIsWeb) return;
     if (Platform.isAndroid) {
       await FlutterForegroundTask.stopService();
+    } else if (Platform.isMacOS) {
+      _ringingId = null;
+      await _notificationAction(() => _mac.invokeMethod<void>('logout'));
     }
   }
 
@@ -194,6 +204,11 @@ class BackgroundService
       return;
     }
 
+    if (Platform.isMacOS) {
+      _ringingId = callId;
+      await _notificationAction(() => _mac.invokeMethod<void>('incoming'));
+      return;
+    }
     if (!Platform.isAndroid) return;
     _ringingId = callId;
     _ringingLabel = callerName.isEmpty || callerName == callerNumber
@@ -261,9 +276,13 @@ class BackgroundService
   }
 
   Future<void> cancelIncomingCallNotification([String? callId]) async {
-    if (kIsWeb || !Platform.isAndroid || _ringingId == null) return;
+    if (kIsWeb || _ringingId == null) return;
     if (callId != null && _ringingId != callId) return;
     _ringingId = null;
+    if (Platform.isMacOS) {
+      await _notificationAction(() => _mac.invokeMethod<void>('stopRing'));
+      return;
+    }
     _ringingLabel = '';
     await _notificationAction(
         () => phoneChannel.invokeMethod<void>('ringStop'));
