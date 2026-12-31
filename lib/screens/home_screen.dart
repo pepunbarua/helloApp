@@ -1,628 +1,675 @@
+import 'dart:io';
+import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_contacts/flutter_contacts.dart';
 import 'package:permission_handler/permission_handler.dart';
-
 import '../models/call_record.dart';
+import '../services/phone.dart';
 import '../services/sip_service.dart';
 import '../theme/zoiper_theme.dart';
 
+const mint = ZoiperTheme.mint;
+const muted = ZoiperTheme.textSecondary;
+const panel = ZoiperTheme.bgSurface;
+
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.sipService});
-
   final SipService sipService;
-
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
-  int _selectedTab = 0;
-  final TextEditingController _dialController = TextEditingController();
-
-  List<Contact> _deviceContacts = <Contact>[];
-  bool _isLoadingContacts = false;
-  bool _contactsPermissionDenied = false;
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+  SipService get sip => widget.sipService;
+  int tab = 0;
+  String digits = '', query = '';
+  final search = TextEditingController();
+  List<Person>? people;
+  List<Person> visible = [];
+  bool loading = false, denied = false, settings = false;
+  String? loadError;
+  bool placing = false;
 
   @override
   void initState() {
     super.initState();
-    _requestAppPermissionsAndFetchContacts();
+    WidgetsBinding.instance.addObserver(this);
+    _load(ask: false);
   }
-
-  Future<void> _requestAppPermissionsAndFetchContacts() async {
-    try {
-      await Permission.ignoreBatteryOptimizations.request();
-      await Permission.notification.request();
-      await Permission.microphone.request();
-    } catch (_) {}
-    _fetchContacts();
-  }
-
-  Future<void> _fetchContacts() async {
-    setState(() {
-      _isLoadingContacts = true;
-      _contactsPermissionDenied = false;
-    });
-    try {
-      if (await FlutterContacts.requestPermission(readonly: true)) {
-        final List<Contact> contacts = await FlutterContacts.getContacts(
-          withProperties: true,
-          withPhoto: false,
-        );
-        if (mounted) {
-          setState(() {
-            _deviceContacts =
-                contacts.where((Contact c) => c.phones.isNotEmpty).toList();
-            _isLoadingContacts = false;
-            _contactsPermissionDenied = false;
-          });
-        }
-      } else {
-        if (mounted) {
-          setState(() {
-            _isLoadingContacts = false;
-            _contactsPermissionDenied = true;
-          });
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _isLoadingContacts = false;
-          _contactsPermissionDenied = true;
-        });
-      }
-    }
-  }
-
-  static const List<List<String>> _dialKeys = <List<String>>[
-    <String>['1', ''],
-    <String>['2', 'ABC'],
-    <String>['3', 'DEF'],
-    <String>['4', 'GHI'],
-    <String>['5', 'JKL'],
-    <String>['6', 'MNO'],
-    <String>['7', 'PQRS'],
-    <String>['8', 'TUV'],
-    <String>['9', 'WXYZ'],
-    <String>['*', ''],
-    <String>['0', '+'],
-    <String>['#', ''],
-  ];
 
   @override
   void dispose() {
-    _dialController.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    search.dispose();
     super.dispose();
   }
 
-  void _appendDigit(String digit) {
-    HapticFeedback.selectionClick();
-    setState(() {
-      _dialController.text = '${_dialController.text}$digit';
-    });
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted && tab == 2) {
+      _load(ask: false);
+    }
   }
 
-  void _backspace() {
-    final String current = _dialController.text;
-    if (current.isEmpty) return;
+  Future<void> _load({required bool ask}) async {
+    if (!Platform.isAndroid || loading) return;
     setState(() {
-      _dialController.text = current.substring(0, current.length - 1);
+      loading = true;
+      loadError = null;
     });
+    try {
+      var access = await Permission.contacts.status;
+      if (ask && !access.isGranted) {
+        access = await Permission.contacts.request();
+      }
+      if (!mounted) return;
+      denied = !access.isGranted;
+      if (denied) {
+        people = null;
+        visible = [];
+        return;
+      }
+      final rows =
+          await phoneChannel.invokeListMethod<dynamic>('contacts') ?? [];
+      final result = await compute(directory, rows);
+      if (!mounted) return;
+      people = result;
+      _filter(search.text);
+    } catch (_) {
+      loadError = 'Could not load contacts. Please try again.';
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
   }
 
-  Future<void> _dial([String? overrideNumber]) async {
-    final String target = (overrideNumber ?? _dialController.text).trim();
-    if (target.isEmpty) {
-      if (widget.sipService.history.isNotEmpty) {
-        setState(() {
-          _dialController.text = widget.sipService.history.first.number;
-        });
+  void _filter(String text) {
+    query = latinDigits(text.trim().toLowerCase());
+    if (RegExp(r'^[+0-9\s().-]+$').hasMatch(query)) {
+      query = query
+          .replaceAll(RegExp(r'[\s().-]'), '')
+          .replaceFirst(RegExp(r'^(?:\+|00)?880(?=1)'), '0');
+    }
+    final all = people ?? [];
+    visible = query.isEmpty ? all : all.where((p) => p.matches(query)).toList();
+  }
+
+  void _type(String d) {
+    if (digits.length >= 20) return;
+    sip.keys.press(d == '+' ? '0' : d);
+    setState(() => digits += d);
+  }
+
+  Future<void> _dial([String? value]) async {
+    if (placing) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    final n = value ?? digits;
+    if (n.isEmpty) {
+      if (sip.history.isNotEmpty) {
+        setState(() => digits = sip.history.first.number);
       }
       return;
     }
-    await widget.sipService.makeCall(target);
-  }
-
-  Color _statusColor(SipConnectionStatus status) {
-    switch (status) {
-      case SipConnectionStatus.registered:
-        return ZoiperTheme.accentGreen;
-      case SipConnectionStatus.connecting:
-        return ZoiperTheme.accentAmber;
-      case SipConnectionStatus.failed:
-      case SipConnectionStatus.disconnected:
-        return ZoiperTheme.accentRed;
+    placing = true;
+    try {
+      final ok = await sip.makeCall(n);
+      if (!ok && mounted) message(sip.callError ?? 'Unable to call.');
+    } finally {
+      placing = false;
     }
   }
 
-  String _statusLabel(SipConnectionStatus status) {
-    switch (status) {
-      case SipConnectionStatus.registered:
-        return 'Ready • ${widget.sipService.username}';
-      case SipConnectionStatus.connecting:
-        return 'Connecting...';
-      case SipConnectionStatus.failed:
-        return 'Extension failed';
-      case SipConnectionStatus.disconnected:
-        return 'Disconnected';
+  void message(String text) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _pick(Person p) async {
+    final numbers = p.numbers;
+    final number = numbers.length == 1
+        ? numbers.keys.first
+        : await showModalBottomSheet<String>(
+            context: context,
+            showDragHandle: true,
+            useSafeArea: true,
+            builder: (ctx) => SafeArea(
+                    child: ListView(
+                        shrinkWrap: true,
+                        padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+                        children: [
+                      ListTile(
+                          title: Text(p.name,
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.bold, fontSize: 22)),
+                          subtitle: const Text('Choose a number to call')),
+                      for (final e in numbers.entries)
+                        ListTile(
+                            title: Text(e.key),
+                            subtitle: Text(e.value),
+                            trailing:
+                                const Icon(Icons.call_rounded, color: mint),
+                            onTap: () => Navigator.pop(ctx, e.key)),
+                    ])));
+    if (number != null && mounted && !sip.hasCalls) await _dial(number);
+  }
+
+  Future<void> _confirm(bool logout) async {
+    final action = logout ? 'Sign out' : 'Clear history';
+    final yes = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+                title: Text('$action?'),
+                content: Text(logout
+                    ? 'Incoming calls will stop on this device.'
+                    : 'Remove all recent calls from this device?'),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text('Cancel')),
+                  TextButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: Text(action))
+                ]));
+    if (yes == true && mounted) {
+      await (logout ? sip.logout() : sip.clearHistory());
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final SipConnectionStatus status = widget.sipService.status;
-    final Color statusColor = _statusColor(status);
-
-    return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 16,
-        title: Row(
-          children: <Widget>[
-            Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                color: ZoiperTheme.zoiperOrange,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: const Icon(
-                Icons.phone_in_talk_rounded,
-                size: 19,
-                color: Colors.white,
-              ),
-            ),
-            const SizedBox(width: 10),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: statusColor.withOpacity( 0.14),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: statusColor.withOpacity( 0.4),
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: statusColor,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    _statusLabel(status),
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: statusColor,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        actions: <Widget>[
-          IconButton(
-            tooltip: 'Sign Out',
-            icon: const Icon(Icons.logout_rounded),
-            onPressed: () async {
-              final bool? confirm = await showDialog<bool>(
-                context: context,
-                builder: (BuildContext ctx) => AlertDialog(
-                  backgroundColor: ZoiperTheme.bgSurface,
-                  title: const Text('Sign Out'),
-                  content: const Text(
-                    'Sign out from this extension and stop background registration?',
-                  ),
-                  actions: <Widget>[
-                    TextButton(
-                      onPressed: () => Navigator.pop(ctx, false),
-                      child: const Text('Cancel'),
-                    ),
-                    ElevatedButton(
-                      onPressed: () => Navigator.pop(ctx, true),
-                      child: const Text('Sign Out'),
-                    ),
-                  ],
-                ),
-              );
-              if (confirm == true) {
-                await widget.sipService.logout();
+    final ready = sip.status == SipConnectionStatus.registered;
+    final busy = sip.status == SipConnectionStatus.connecting;
+    final color = ready
+        ? mint
+        : busy
+            ? ZoiperTheme.accentAmber
+            : ZoiperTheme.accentRed;
+    final state = ready
+        ? 'Online'
+        : busy
+            ? 'Connecting'
+            : 'Retry';
+    return PopScope(
+        canPop: !settings && tab == 0,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) {
+            setState(() {
+              if (settings) {
+                settings = false;
+              } else {
+                tab = 0;
               }
-            },
-          ),
-        ],
-      ),
-      body: IndexedStack(
-        index: _selectedTab,
-        children: <Widget>[
-          _buildDialerTab(),
-          _buildRecentsTab(),
-          _buildContactsTab(),
-        ],
-      ),
-      bottomNavigationBar: NavigationBar(
-        backgroundColor: ZoiperTheme.bgSurface,
-        indicatorColor: ZoiperTheme.zoiperOrange.withOpacity( 0.2),
-        selectedIndex: _selectedTab,
-        onDestinationSelected: (int index) {
-          setState(() => _selectedTab = index);
+            });
+          }
         },
-        destinations: const <NavigationDestination>[
-          NavigationDestination(
-            icon: Icon(Icons.dialpad_rounded),
-            selectedIcon: Icon(
-              Icons.dialpad_rounded,
-              color: ZoiperTheme.zoiperOrange,
-            ),
-            label: 'Keypad',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.history_rounded),
-            selectedIcon: Icon(
-              Icons.history_rounded,
-              color: ZoiperTheme.zoiperOrange,
-            ),
-            label: 'Recents',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.contacts_rounded),
-            selectedIcon: Icon(
-              Icons.contacts_rounded,
-              color: ZoiperTheme.zoiperOrange,
-            ),
-            label: 'Contacts',
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDialerTab() {
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 380),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          child: Column(
-            children: <Widget>[
-              const Spacer(),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: TextField(
-                      controller: _dialController,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontSize: 28,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 1.5,
-                        color: ZoiperTheme.textPrimary,
-                      ),
-                      decoration: const InputDecoration(
-                        hintText: 'Enter number or ext',
-                        hintStyle: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w400,
-                          letterSpacing: 0,
-                          color: ZoiperTheme.textSecondary,
-                        ),
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        filled: false,
-                      ),
-                      onSubmitted: (_) => _dial(),
-                    ),
-                  ),
-                  if (_dialController.text.isNotEmpty)
-                    GestureDetector(
-                      onTap: _backspace,
-                      onLongPress: () => setState(() => _dialController.clear()),
-                      child: const Padding(
-                        padding: EdgeInsets.all(8.0),
-                        child: Icon(
-                          Icons.backspace_outlined,
-                          color: ZoiperTheme.textSecondary,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              GridView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                itemCount: _dialKeys.length,
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 3,
-                  mainAxisSpacing: 12,
-                  crossAxisSpacing: 16,
-                  childAspectRatio: 1.45,
-                ),
-                itemBuilder: (BuildContext context, int index) {
-                  final String digit = _dialKeys[index][0];
-                  final String sub = _dialKeys[index][1];
-                  return Material(
-                    color: ZoiperTheme.bgCard,
-                    borderRadius: BorderRadius.circular(16),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(16),
-                      onTap: () => _appendDigit(digit),
-                      onLongPress: digit == '0' ? () => _appendDigit('+') : null,
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: <Widget>[
-                          Text(
-                            digit,
-                            style: const TextStyle(
-                              fontSize: 24,
-                              fontWeight: FontWeight.w600,
-                              color: ZoiperTheme.textPrimary,
-                            ),
-                          ),
-                          if (sub.isNotEmpty)
-                            Text(
-                              sub,
-                              style: const TextStyle(
-                                fontSize: 10,
-                                letterSpacing: 1.2,
-                                color: ZoiperTheme.textSecondary,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
-              const SizedBox(height: 22),
-              SizedBox(
-                width: 72,
-                height: 72,
-                child: ElevatedButton(
-                  onPressed: () => _dial(),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: ZoiperTheme.accentGreen,
-                    shape: const CircleBorder(),
-                    padding: EdgeInsets.zero,
-                  ),
-                  child: const Icon(
-                    Icons.call_rounded,
-                    size: 32,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-              const Spacer(),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildRecentsTab() {
-    final List<CallRecord> items = widget.sipService.history;
-    if (items.isEmpty) {
-      return const Center(
-        child: Text(
-          'No recent calls yet',
-          style: TextStyle(color: ZoiperTheme.textSecondary, fontSize: 15),
-        ),
-      );
-    }
-
-    return Column(
-      children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: <Widget>[
-              Text(
-                '${items.length} recent calls',
-                style: const TextStyle(
-                  color: ZoiperTheme.textSecondary,
-                  fontSize: 13,
-                ),
-              ),
-              TextButton.icon(
-                onPressed: () => widget.sipService.clearHistory(),
-                icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                label: const Text('Clear'),
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: ListView.separated(
-            padding: const EdgeInsets.all(12),
-            itemCount: items.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 8),
-            itemBuilder: (BuildContext context, int index) {
-              final CallRecord item = items[index];
-              final IconData icon;
-              final Color iconColor;
-              switch (item.direction) {
-                case CallDirection.incoming:
-                  icon = Icons.call_received_rounded;
-                  iconColor = ZoiperTheme.accentGreen;
-                  break;
-                case CallDirection.outgoing:
-                  icon = Icons.call_made_rounded;
-                  iconColor = ZoiperTheme.accentBlue;
-                  break;
-                case CallDirection.missed:
-                  icon = Icons.call_missed_rounded;
-                  iconColor = ZoiperTheme.accentRed;
-                  break;
-              }
-              final String mins =
-                  (item.durationSeconds ~/ 60).toString().padLeft(2, '0');
-              final String secs =
-                  (item.durationSeconds % 60).toString().padLeft(2, '0');
-
-              return ListTile(
-                tileColor: ZoiperTheme.bgCard,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  side: const BorderSide(color: ZoiperTheme.borderSubtle),
-                ),
-                leading: CircleAvatar(
-                  backgroundColor: iconColor.withOpacity( 0.14),
-                  child: Icon(icon, color: iconColor, size: 20),
-                ),
+        child: Scaffold(
+            appBar: AppBar(
+                backgroundColor: Colors.transparent,
+                scrolledUnderElevation: 0,
+                leading: settings
+                    ? BackButton(
+                        onPressed: () => setState(() => settings = false))
+                    : null,
                 title: Text(
-                  item.displayName.isNotEmpty ? item.displayName : item.number,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-                subtitle: Text(
-                  '${item.number} • $mins:$secs',
-                  style: const TextStyle(
-                    color: ZoiperTheme.textSecondary,
-                    fontSize: 12,
-                  ),
-                ),
-                trailing: IconButton(
-                  icon: const Icon(
-                    Icons.call_rounded,
-                    color: ZoiperTheme.accentGreen,
-                  ),
-                  onPressed: () => _dial(item.number),
-                ),
-              );
-            },
-          ),
-        ),
-      ],
-    );
+                    settings
+                        ? 'Settings'
+                        : ['Keypad', 'Recents', 'Contacts'][tab],
+                    style: const TextStyle(
+                        fontSize: 25,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -.8)),
+                actions: [
+                  if (!settings)
+                    TextButton(
+                        onPressed: ready
+                            ? () => setState(() => settings = true)
+                            : sip.reconnect,
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(Icons.circle, size: 8, color: color),
+                          const SizedBox(width: 7),
+                          Text('$state · ${sip.username}',
+                              style: TextStyle(
+                                  color: color,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 13)),
+                        ])),
+                  if (!settings)
+                    PopupMenuButton<String>(
+                        tooltip: 'Menu',
+                        icon: const Icon(Icons.more_vert_rounded),
+                        onSelected: (value) {
+                          if (value == 'settings') {
+                            setState(() => settings = true);
+                          } else {
+                            _confirm(value == 'logout');
+                          }
+                        },
+                        itemBuilder: (_) => [
+                              const PopupMenuItem(
+                                  value: 'settings',
+                                  child: ListTile(
+                                      leading: Icon(Icons.tune_rounded),
+                                      title: Text('Settings'))),
+                              if (tab == 1)
+                                const PopupMenuItem(
+                                    value: 'clear',
+                                    child: ListTile(
+                                        leading: Icon(Icons.delete_outline),
+                                        title: Text('Clear history'))),
+                              const PopupMenuItem(
+                                  value: 'logout',
+                                  child: ListTile(
+                                      leading: Icon(Icons.logout),
+                                      title: Text('Sign out'))),
+                            ]),
+                ]),
+            body: SafeArea(
+                child: Center(
+                    child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 560),
+                        child: settings
+                            ? _settings()
+                            : Column(children: [
+                                if (sip.callError != null ||
+                                    sip.statusError != null)
+                                  Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 20, vertical: 5),
+                                      child: Text(
+                                          sip.callError ?? sip.statusError!,
+                                          style: const TextStyle(
+                                              color: ZoiperTheme.accentAmber),
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis)),
+                                Expanded(
+                                    child:
+                                        [_keypad, _recent, _contacts][tab]()),
+                              ])))),
+            bottomNavigationBar: settings
+                ? null
+                : NavigationBar(
+                    height: 72,
+                    backgroundColor: panel,
+                    indicatorColor: mint.withOpacity(.16),
+                    selectedIndex: tab,
+                    onDestinationSelected: (i) {
+                      FocusScope.of(context).unfocus();
+                      setState(() => tab = i);
+                      if (i == 2 && people == null && !denied) _load(ask: true);
+                    },
+                    destinations: const [
+                        NavigationDestination(
+                            icon: Icon(Icons.dialpad_rounded),
+                            selectedIcon:
+                                Icon(Icons.dialpad_rounded, color: mint),
+                            label: 'Keypad'),
+                        NavigationDestination(
+                            icon: Icon(Icons.history_rounded),
+                            selectedIcon:
+                                Icon(Icons.history_rounded, color: mint),
+                            label: 'Recents'),
+                        NavigationDestination(
+                            icon: Icon(Icons.people_outline),
+                            selectedIcon:
+                                Icon(Icons.people_rounded, color: mint),
+                            label: 'Contacts'),
+                      ])));
   }
 
-  Widget _buildContactsTab() {
-    if (_isLoadingContacts) {
-      return const Center(
-        child: CircularProgressIndicator(color: ZoiperTheme.zoiperOrange),
-      );
+  Widget _keypad() => LayoutBuilder(builder: (context, box) {
+        const labels = [
+          '',
+          'ABC',
+          'DEF',
+          'GHI',
+          'JKL',
+          'MNO',
+          'PQRS',
+          'TUV',
+          'WXYZ',
+          '',
+          '+',
+          ''
+        ];
+        final h = math.max(415.0, box.maxHeight);
+        final size =
+            math.min(82.0, math.min((h - 102) / 5, box.maxWidth / 3.8));
+        Widget key(int i) {
+          final d = '123456789*0#'[i];
+          return SizedBox.square(
+              dimension: size,
+              child: Material(
+                  color: panel,
+                  shape: const CircleBorder(),
+                  child: InkWell(
+                      enableFeedback: false,
+                      customBorder: const CircleBorder(),
+                      onTap: () => _type(d),
+                      onLongPress: i == 10 ? () => _type('+') : null,
+                      child: Center(
+                          child: FittedBox(
+                              child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                            Text(d,
+                                style: const TextStyle(
+                                    fontSize: 30,
+                                    height: 1.1,
+                                    fontWeight: FontWeight.w500)),
+                            if (labels[i].isNotEmpty)
+                              Text(labels[i],
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 10,
+                                      letterSpacing: 1.9,
+                                      color: muted)),
+                          ]))))));
+        }
+
+        return SingleChildScrollView(
+            child: SizedBox(
+                height: h,
+                child: Center(
+                    child: SizedBox(
+                        width: math.min(366, box.maxWidth - 16),
+                        child: Column(children: [
+                          Expanded(
+                              child: Center(
+                                  child: GestureDetector(
+                                      onLongPress: () async {
+                                        final data = await Clipboard.getData(
+                                            Clipboard.kTextPlain);
+                                        if (!mounted) return;
+                                        final n = dialNumber(data?.text ?? '');
+                                        if (n.isNotEmpty) {
+                                          setState(() => digits = n);
+                                        }
+                                      },
+                                      child: Padding(
+                                          padding: const EdgeInsets.all(10),
+                                          child: FittedBox(
+                                              child: Text(
+                                                  digits.isEmpty
+                                                      ? 'Enter a number'
+                                                      : digits,
+                                                  style: TextStyle(
+                                                      fontSize: digits.isEmpty
+                                                          ? 20
+                                                          : 38,
+                                                      color: digits.isEmpty
+                                                          ? muted
+                                                          : Colors.white,
+                                                      letterSpacing:
+                                                          digits.isEmpty
+                                                              ? 0
+                                                              : 1,
+                                                      fontWeight: FontWeight
+                                                          .w500))))))),
+                          for (int row = 0; row < 4; row++)
+                            Padding(
+                                padding: const EdgeInsets.only(bottom: 10),
+                                child: Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceAround,
+                                    children: [
+                                      for (int col = 0; col < 3; col++)
+                                        key(row * 3 + col)
+                                    ])),
+                          Padding(
+                              padding:
+                                  const EdgeInsets.only(top: 5, bottom: 16),
+                              child: Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceAround,
+                                  children: [
+                                    SizedBox.square(
+                                        dimension: size,
+                                        child: Center(
+                                            child: IconButton(
+                                                tooltip: 'Paste number',
+                                                color: muted,
+                                                icon: const Icon(Icons
+                                                    .content_paste_rounded),
+                                                onPressed: () async {
+                                                  final data =
+                                                      await Clipboard.getData(
+                                                          Clipboard.kTextPlain);
+                                                  if (!mounted) return;
+                                                  final n = dialNumber(
+                                                      data?.text ?? '');
+                                                  if (n.isNotEmpty) {
+                                                    setState(() => digits = n);
+                                                  } else {
+                                                    message(
+                                                        'No valid number on clipboard.');
+                                                  }
+                                                }))),
+                                    SizedBox.square(
+                                        dimension: size,
+                                        child: FloatingActionButton(
+                                            shape: const CircleBorder(),
+                                            backgroundColor: mint,
+                                            foregroundColor:
+                                                ZoiperTheme.bgPrimary,
+                                            elevation: 0,
+                                            tooltip: 'Call',
+                                            onPressed: () => _dial(),
+                                            child: const Icon(
+                                                Icons.call_rounded,
+                                                size: 32))),
+                                    SizedBox.square(
+                                        dimension: size,
+                                        child: Center(
+                                            child: GestureDetector(
+                                                onLongPress: () =>
+                                                    setState(() => digits = ''),
+                                                child: IconButton(
+                                                    tooltip: 'Backspace',
+                                                    color: muted,
+                                                    onPressed: digits.isEmpty
+                                                        ? null
+                                                        : () => setState(() =>
+                                                            digits =
+                                                                digits.substring(
+                                                                    0,
+                                                                    digits.length -
+                                                                        1)),
+                                                    icon: const Icon(Icons
+                                                        .backspace_outlined))))),
+                                  ])),
+                        ])))));
+      });
+  Widget _empty(IconData icon, String text,
+          {String? action, VoidCallback? onTap}) =>
+      Center(
+          child: SingleChildScrollView(
+              padding: const EdgeInsets.all(28),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(icon, color: mint, size: 42),
+                const SizedBox(height: 16),
+                Text(text,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: muted, fontSize: 16)),
+                if (action != null)
+                  TextButton(onPressed: onTap, child: Text(action))
+              ])));
+  Widget _recent() {
+    final history = sip.history;
+    if (history.isEmpty) {
+      return _empty(
+          Icons.history_rounded, 'Your recent calls will appear here.');
     }
-
-    if (_contactsPermissionDenied) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24.0),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: <Widget>[
-              const Icon(
-                Icons.contacts_outlined,
-                size: 64,
-                color: ZoiperTheme.textSecondary,
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'Contact permission is required to display your phone contacts.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: ZoiperTheme.textSecondary, fontSize: 14),
-              ),
-              const SizedBox(height: 16),
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: ZoiperTheme.zoiperOrange,
-                  foregroundColor: Colors.white,
-                ),
-                onPressed: _fetchContacts,
-                icon: const Icon(Icons.security_rounded),
-                label: const Text('Allow Access'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    if (_deviceContacts.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: <Widget>[
-            const Text(
-              'No contacts with phone numbers found.',
-              style: TextStyle(color: ZoiperTheme.textSecondary, fontSize: 15),
-            ),
-            const SizedBox(height: 12),
-            IconButton(
-              icon: const Icon(Icons.refresh_rounded, color: ZoiperTheme.zoiperOrange),
-              onPressed: _fetchContacts,
-            ),
-          ],
-        ),
-      );
-    }
-
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      floatingActionButton: FloatingActionButton(
-        backgroundColor: ZoiperTheme.zoiperOrange,
-        foregroundColor: Colors.white,
-        onPressed: _fetchContacts,
-        child: const Icon(Icons.refresh_rounded),
-      ),
-      body: ListView.separated(
-        padding: const EdgeInsets.all(12),
-        itemCount: _deviceContacts.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 8),
-        itemBuilder: (BuildContext context, int index) {
-          final Contact contact = _deviceContacts[index];
-          final String displayName =
-              contact.displayName.isNotEmpty ? contact.displayName : 'No Name';
-          final String phoneNumber = contact.phones.isNotEmpty
-              ? contact.phones.first.number
-              : '';
-
+    return ListView.builder(
+        itemCount: history.length,
+        itemBuilder: (context, i) {
+          final c = history[i], missed = c.direction == CallDirection.missed;
+          final color = missed ? ZoiperTheme.accentRed : mint;
+          final date = c.timestamp.toLocal();
+          final name = c.displayName.isEmpty ? c.number : c.displayName;
           return ListTile(
-            tileColor: ZoiperTheme.bgCard,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-              side: const BorderSide(color: ZoiperTheme.borderSubtle),
-            ),
-            leading: CircleAvatar(
-              backgroundColor: ZoiperTheme.zoiperOrange.withOpacity(0.2),
-              child: Text(
-                displayName.isNotEmpty ? displayName[0].toUpperCase() : '?',
-                style: const TextStyle(
-                  color: ZoiperTheme.zoiperOrange,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-            title: Text(
-              displayName,
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
-            subtitle: Text(
-              phoneNumber,
-              style: const TextStyle(
-                color: ZoiperTheme.textSecondary,
-                fontSize: 13,
-              ),
-            ),
-            trailing: IconButton(
-              icon: const Icon(
-                Icons.call_rounded,
-                color: ZoiperTheme.accentGreen,
-              ),
-              onPressed: () => _dial(phoneNumber),
-            ),
-          );
-        },
-      ),
-    );
+              leading: CircleAvatar(
+                  backgroundColor: color.withOpacity(.1),
+                  foregroundColor: color,
+                  child: Icon(missed
+                      ? Icons.call_missed
+                      : c.direction == CallDirection.incoming
+                          ? Icons.call_received
+                          : Icons.call_made)),
+              title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text(
+                  '${name == c.number ? "" : "${c.number} · "}${date.day}/${date.month} · ${TimeOfDay.fromDateTime(date).format(context)} · ${c.durationSeconds}s',
+                  style: const TextStyle(color: muted)),
+              trailing: const Icon(Icons.call_outlined, color: mint),
+              onTap: () => _dial(c.number));
+        });
   }
+
+  Widget _contacts() {
+    if (!Platform.isAndroid) {
+      return _empty(
+          Icons.contacts_outlined, 'Device contacts are available on Android.');
+    }
+    if (loading && people == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (denied) {
+      return _empty(Icons.contacts_outlined,
+          'Allow access to find and call people on this phone.',
+          action: 'Allow contacts', onTap: () async {
+        if (await Permission.contacts.isPermanentlyDenied) {
+          await openAppSettings();
+        } else {
+          await _load(ask: true);
+        }
+      });
+    }
+    if (loadError != null) {
+      return _empty(Icons.sync_problem, loadError!,
+          action: 'Retry', onTap: () => _load(ask: true));
+    }
+    return Column(children: [
+      Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+          child: TextField(
+              controller: search,
+              onChanged: (value) => setState(() => _filter(value)),
+              decoration: InputDecoration(
+                  hintText: 'Search name or number',
+                  prefixIcon: const Icon(Icons.search_rounded),
+                  suffixIcon: IconButton(
+                      tooltip: search.text.isEmpty ? 'Refresh' : 'Clear search',
+                      icon: Icon(
+                          search.text.isEmpty ? Icons.refresh : Icons.close),
+                      onPressed: () {
+                        if (search.text.isEmpty) {
+                          _load(ask: true);
+                        } else {
+                          search.clear();
+                          setState(() => _filter(''));
+                        }
+                      })))),
+      if (loading) const LinearProgressIndicator(minHeight: 2),
+      Expanded(
+          child: visible.isEmpty
+              ? _empty(
+                  Icons.person_search_outlined,
+                  query.isEmpty
+                      ? 'No phone numbers found.'
+                      : 'No matching contacts.')
+              : ListView.builder(
+                  key: ValueKey(query),
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  itemExtent: 76,
+                  itemCount: visible.length,
+                  itemBuilder: (ctx, i) {
+                    final p = visible[i];
+                    final color = [
+                      mint,
+                      const Color(0xffa9baff),
+                      const Color(0xffffc790),
+                      const Color(0xffdfa9fd)
+                    ][p.name.hashCode % 4];
+                    return ListTile(
+                        leading: CircleAvatar(
+                            backgroundColor: color.withOpacity(.12),
+                            foregroundColor: color,
+                            child: Text(p.name.isEmpty
+                                ? '?'
+                                : p.name.characters.first.toUpperCase())),
+                        title: Text(p.name,
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: Text(
+                            '${p.numbers.keys.first}${p.numbers.length > 1 ? "   +${p.numbers.length - 1} more" : ""}',
+                            style: const TextStyle(color: muted)),
+                        trailing: const Icon(Icons.call_rounded, color: mint),
+                        onTap: () => _pick(p));
+                  })),
+    ]);
+  }
+
+  Widget _settings() => ListView(padding: const EdgeInsets.all(16), children: [
+        Card(
+            child: ListTile(
+                leading: const Icon(Icons.phone_in_talk_rounded, color: mint),
+                title: Text('Extension ${sip.username}'),
+                subtitle: Text(sip.statusError ?? sip.status.name),
+                trailing: IconButton(
+                    tooltip: 'Reconnect',
+                    onPressed: sip.reconnect,
+                    icon: const Icon(Icons.refresh)))),
+        const SizedBox(height: 18),
+        Card(
+            child: Column(children: [
+          SwitchListTile(
+              secondary: const Icon(Icons.vibration),
+              title: const Text('Haptic feedback'),
+              value: sip.keys.haptic,
+              onChanged: (v) {
+                setState(() => sip.keys.haptic = v);
+                sip.keys.save();
+              }),
+          SwitchListTile(
+              secondary: const Icon(Icons.volume_up_outlined),
+              title: const Text('Keypad tones'),
+              value: sip.keys.sound,
+              onChanged: (v) {
+                setState(() => sip.keys.sound = v);
+                sip.keys.save();
+              }),
+        ])),
+        if (Platform.isAndroid) ...[
+          const SizedBox(height: 18),
+          Card(
+              child: Column(children: [
+            ListTile(
+                leading: const Icon(Icons.notifications_outlined),
+                title: const Text('Background calls'),
+                subtitle: Text(sip.backgroundActive
+                    ? 'Service running · Manage permissions'
+                    : 'Check microphone access, then reconnect'),
+                onTap: openAppSettings),
+            ListTile(
+                leading: const Icon(Icons.battery_saver_outlined),
+                title: const Text('Battery optimization'),
+                subtitle:
+                    const Text('Allow background activity for incoming calls'),
+                onTap: () async {
+                  if (await Permission.ignoreBatteryOptimizations.isGranted) {
+                    if (mounted) {
+                      message('Background activity is already allowed.');
+                    }
+                  } else {
+                    await Permission.ignoreBatteryOptimizations.request();
+                  }
+                }),
+          ])),
+        ],
+        const SizedBox(height: 20),
+        TextButton.icon(
+            onPressed: () => _confirm(true),
+            icon: const Icon(Icons.logout),
+            label: const Text('Sign out')),
+      ]);
 }

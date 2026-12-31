@@ -57,13 +57,13 @@ class _CallScreenState extends State<CallScreen> {
         child: Stack(
           children: <Widget>[
             // Hidden WebRTC audio renderers for all active calls
-            ...calls.map(
-              (ActiveCallSession c) => SizedBox(
-                width: 1,
-                height: 1,
-                child: RTCVideoView(c.remoteRenderer),
-              ),
-            ),
+            ...calls.where((c) => c.rendererInitialized).map(
+                  (ActiveCallSession c) => SizedBox(
+                    width: 1,
+                    height: 1,
+                    child: RTCVideoView(c.remoteRenderer),
+                  ),
+                ),
             Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 420),
@@ -81,12 +81,10 @@ class _CallScreenState extends State<CallScreen> {
                             vertical: 6,
                           ),
                           decoration: BoxDecoration(
-                            color:
-                                ZoiperTheme.accentGreen.withOpacity( 0.16),
+                            color: ZoiperTheme.accentGreen.withOpacity(0.16),
                             borderRadius: BorderRadius.circular(20),
                             border: Border.all(
-                              color: ZoiperTheme.accentGreen
-                                  .withOpacity( 0.4),
+                              color: ZoiperTheme.accentGreen.withOpacity(0.4),
                             ),
                           ),
                           child: Text(
@@ -101,8 +99,7 @@ class _CallScreenState extends State<CallScreen> {
                       const Spacer(),
                       CircleAvatar(
                         radius: 48,
-                        backgroundColor:
-                            ZoiperTheme.zoiperOrange.withOpacity( 0.2),
+                        backgroundColor: ZoiperTheme.mint.withOpacity(0.2),
                         child: Text(
                           current.remoteName.isNotEmpty
                               ? current.remoteName[0].toUpperCase()
@@ -110,7 +107,7 @@ class _CallScreenState extends State<CallScreen> {
                           style: const TextStyle(
                             fontSize: 36,
                             fontWeight: FontWeight.w700,
-                            color: ZoiperTheme.zoiperOrange,
+                            color: ZoiperTheme.mint,
                           ),
                         ),
                       ),
@@ -124,7 +121,8 @@ class _CallScreenState extends State<CallScreen> {
                           color: ZoiperTheme.textPrimary,
                         ),
                       ),
-                      if (current.remoteNumber != current.remoteName) ...<Widget>[
+                      if (current.remoteNumber !=
+                          current.remoteName) ...<Widget>[
                         const SizedBox(height: 4),
                         Text(
                           current.remoteNumber,
@@ -199,7 +197,7 @@ class _CallScreenState extends State<CallScreen> {
             padding: const EdgeInsets.only(right: 8),
             child: ChoiceChip(
               selected: selected,
-              selectedColor: ZoiperTheme.zoiperOrange,
+              selectedColor: ZoiperTheme.mint,
               backgroundColor: ZoiperTheme.bgCard,
               label: Text(
                 '${c.remoteNumber}${c.isOnHold ? ' (Hold)' : ''}',
@@ -360,10 +358,18 @@ class _CallScreenState extends State<CallScreen> {
 
   Widget _buildDtmfPad(ActiveCallSession call) {
     const List<String> keys = <String>[
-      '1', '2', '3',
-      '4', '5', '6',
-      '7', '8', '9',
-      '*', '0', '#',
+      '1',
+      '2',
+      '3',
+      '4',
+      '5',
+      '6',
+      '7',
+      '8',
+      '9',
+      '*',
+      '0',
+      '#',
     ];
     return Column(
       children: <Widget>[
@@ -382,6 +388,7 @@ class _CallScreenState extends State<CallScreen> {
             return OutlinedButton(
               onPressed: () => widget.sipService.sendDtmf(call.id, key),
               style: OutlinedButton.styleFrom(
+                enableFeedback: false,
                 backgroundColor: ZoiperTheme.bgCard,
                 side: const BorderSide(color: ZoiperTheme.borderSubtle),
                 shape: RoundedRectangleBorder(
@@ -512,9 +519,7 @@ class _CallActionButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: active
-          ? ZoiperTheme.zoiperOrange.withOpacity( 0.22)
-          : ZoiperTheme.bgCard,
+      color: active ? ZoiperTheme.mint.withOpacity(0.22) : ZoiperTheme.bgCard,
       borderRadius: BorderRadius.circular(16),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
@@ -523,9 +528,7 @@ class _CallActionButton extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
-              color: active
-                  ? ZoiperTheme.zoiperOrange
-                  : ZoiperTheme.borderSubtle,
+              color: active ? ZoiperTheme.mint : ZoiperTheme.borderSubtle,
             ),
           ),
           child: Column(
@@ -534,9 +537,7 @@ class _CallActionButton extends StatelessWidget {
               Icon(
                 icon,
                 size: 26,
-                color: active
-                    ? ZoiperTheme.zoiperOrange
-                    : ZoiperTheme.textPrimary,
+                color: active ? ZoiperTheme.mint : ZoiperTheme.textPrimary,
               ),
               const SizedBox(height: 6),
               Text(
@@ -544,9 +545,7 @@ class _CallActionButton extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w500,
-                  color: active
-                      ? ZoiperTheme.zoiperOrange
-                      : ZoiperTheme.textSecondary,
+                  color: active ? ZoiperTheme.mint : ZoiperTheme.textSecondary,
                 ),
               ),
             ],

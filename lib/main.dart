@@ -7,12 +7,13 @@ import 'screens/login_screen.dart';
 import 'services/background_service.dart';
 import 'services/sip_service.dart';
 import 'theme/zoiper_theme.dart';
+import 'theme/hello_mark.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await BackgroundService.instance.init();
   final SipService sipService = SipService();
   runApp(HelloSoftphoneApp(sipService: sipService));
+  await BackgroundService.instance.init();
   await sipService.initialize();
 }
 
@@ -33,7 +34,7 @@ class HelloSoftphoneApp extends StatelessWidget {
           builder: (BuildContext context, _) {
             if (sipService.isInitializing) {
               return const Scaffold(
-                body: Center(child: CircularProgressIndicator()),
+                body: Center(child: HelloMark(loading: true)),
               );
             }
             if (!sipService.isLoggedIn) {

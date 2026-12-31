@@ -1,20 +1,20 @@
 import 'package:flutter/material.dart';
 
 class ZoiperTheme {
-  static const Color bgPrimary = Color(0xFF0B1120);
-  static const Color bgSurface = Color(0xFF131C31);
-  static const Color bgCard = Color(0xFF1A2540);
-  static const Color borderSubtle = Color(0xFF26334D);
+  static const Color bgPrimary = Color(0xFF0A111B);
+  static const Color bgSurface = Color(0xFF152231);
+  static const Color bgCard = Color(0xFF1B2B3D);
+  static const Color borderSubtle = Color(0xFF263B4E);
 
-  static const Color zoiperOrange = Color(0xFFF47B20);
-  static const Color zoiperOrangeLight = Color(0xFFFF9642);
-  static const Color accentGreen = Color(0xFF22C55E);
-  static const Color accentRed = Color(0xFFEF4444);
+  static const Color mint = Color(0xFF65E5C3);
+  static const Color mintLight = Color(0xFF83E0FC);
+  static const Color accentGreen = Color(0xFF31C997);
+  static const Color accentRed = Color(0xFFFF727B);
   static const Color accentAmber = Color(0xFFF59E0B);
   static const Color accentBlue = Color(0xFF3B82F6);
 
   static const Color textPrimary = Color(0xFFF8FAFC);
-  static const Color textSecondary = Color(0xFF94A3B8);
+  static const Color textSecondary = Color(0xFFA3B6CB);
 
   static ThemeData get darkTheme {
     return ThemeData(
@@ -22,7 +22,8 @@ class ZoiperTheme {
       brightness: Brightness.dark,
       scaffoldBackgroundColor: bgPrimary,
       colorScheme: const ColorScheme.dark(
-        primary: zoiperOrange,
+        primary: mint,
+        onPrimary: bgPrimary,
         secondary: accentGreen,
         surface: bgSurface,
         error: accentRed,
@@ -56,15 +57,15 @@ class ZoiperTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: zoiperOrange, width: 1.5),
+          borderSide: const BorderSide(color: mint, width: 1.5),
         ),
         labelStyle: const TextStyle(color: textSecondary),
         hintStyle: const TextStyle(color: textSecondary),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: zoiperOrange,
-          foregroundColor: Colors.white,
+          backgroundColor: mint,
+          foregroundColor: bgPrimary,
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),

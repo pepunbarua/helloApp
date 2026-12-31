@@ -15,7 +15,7 @@ class _Loopback implements HttpClient {
   set connectionTimeout(Duration? value) => client.connectionTimeout = value;
   @override
   Future<HttpClientRequest> openUrl(String method, Uri url) {
-    expect(url.origin, 'https://hello.test');
+    expect(url.origin, Uri.parse(AccountApi.defaultUrl).origin);
     return client.openUrl(method, Uri.http('127.0.0.1:$port', url.path));
   }
 
@@ -36,7 +36,8 @@ void main() {
       final path = req.uri.path;
       paths.add(path);
       final res = req.response;
-      expect(req.headers.value('Origin'), 'https://hello.test');
+      expect(
+          req.headers.value('Origin'), Uri.parse(AccountApi.defaultUrl).origin);
       if (path == '/sanctum/csrf-cookie') {
         res.cookies.add(Cookie('XSRF-TOKEN', 'test%3D'));
         res.cookies.add(Cookie('session', 'first'));
@@ -78,7 +79,7 @@ void main() {
     final create = HttpClient.new;
     final clients = List.generate(4, (_) => create());
     await HttpOverrides.runZoned(() async {
-      final api = AccountApi('https://hello.test/login');
+      final api = AccountApi('${AccountApi.defaultUrl}/login');
       final ext = await api.login('user@example.org', ' pass ', remember: true);
       expect(ext.authUser, 'tenant_101_ws');
       await api.remember();

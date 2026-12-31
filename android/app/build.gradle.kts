@@ -31,6 +31,9 @@ android {
         versionName = flutter.versionName
     }
 
+    // Compress native WebRTC and Flutter libraries in downloadable APKs.
+    packaging.jniLibs.useLegacyPackaging = true
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.

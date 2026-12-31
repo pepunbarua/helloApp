@@ -10,6 +10,7 @@ import 'package:sip_ua/sip_ua.dart';
 import '../models/call_record.dart';
 import 'account_api.dart';
 import 'background_service.dart';
+import 'phone.dart';
 
 enum SipConnectionStatus {
   disconnected,
@@ -64,6 +65,12 @@ class ActiveCallSession {
 }
 
 class SipService extends ChangeNotifier implements SipUaHelperListener {
+  final keys = KeyFeedback();
+  PhoneExtension? _extension;
+  String? callError;
+  bool backgroundActive = false;
+  bool _retrying = false;
+  Timer? _retry;
   String _sipDomain = '';
   AccountApi? _account;
   String get _prefHistory => 'call_history.${_account!.accountKey}';
@@ -104,7 +111,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
     };
     BackgroundService.instance.onQuitRequested = () {
       if (_helper.registered) {
-        _helper.unregister();
+        _helper.unregister(false);
       }
       _helper.stop();
     };
@@ -148,6 +155,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
   Future<void> initialize() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      keys.load(prefs);
       await prefs.remove('sip_username');
       await prefs.remove('sip_password');
       if (AccountApi.defaultUrl.isNotEmpty) {
@@ -167,7 +175,8 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
       notifyListeners();
       return false;
     }
-    return _authenticate(email, password, AccountApi.defaultUrl, remember: false);
+    return _authenticate(email, password, AccountApi.defaultUrl,
+        remember: true);
   }
 
   Future<bool> _authenticate(String? email, String? password, String? server,
@@ -191,8 +200,10 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
       final prefs = await SharedPreferences.getInstance();
       _account = api;
       _history = CallRecord.decodeList(prefs.getString(_prefHistory) ?? '[]');
-      _contacts = QuickContact.decodeList(prefs.getString(_prefContacts) ?? '[]');
+      _contacts =
+          QuickContact.decodeList(prefs.getString(_prefContacts) ?? '[]');
       if (remember) await api.remember();
+      _extension = extension;
       _username = extension.number;
       _sipDomain = extension.domain;
       _isLoggedIn = true;
@@ -231,9 +242,16 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
     _stopTicker();
 
     if (_helper.registered) {
-      _helper.unregister();
+      _helper.unregister(false);
     }
+    _retry?.cancel();
+    _extension = null;
+    callError = null;
+    backgroundActive = false;
     _helper.stop();
+    if (Platform.isAndroid) {
+      await phoneChannel.invokeMethod<void>('retain', false);
+    }
 
     final api = _account;
     _history = [];
@@ -250,7 +268,8 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
     try {
       await AccountApi.forget();
       if (await api?.logout() == false) {
-        _statusError = 'Signed out locally. Server logout could not be confirmed.';
+        _statusError =
+            'Signed out locally. Server logout could not be confirmed.';
       }
     } catch (_) {
       await api?.logout();
@@ -279,32 +298,83 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
       ..authorizationUser = wsUser
       ..password = extension.secret
       ..displayName = _username
-      ..userAgent = 'HelloSoftphone/1.0'
+      ..userAgent = 'HelloSoftphone/1.1'
       ..dtmfMode = DtmfMode.RFC2833
       ..register = true
       ..register_expires = 120
+      ..iceGatheringTimeout = 2500
       ..connectionRecoveryMinInterval = 2
       ..connectionRecoveryMaxInterval = 15
       ..iceServers = <Map<String, String>>[
         <String, String>{'urls': 'stun:stun.l.google.com:19302'},
       ];
 
+    _scheduleRetry();
     await _helper.start(settings);
     // Android requires microphone access before starting the call service.
-    if (!kIsWeb && Platform.isAndroid && !await Permission.microphone.isGranted) {
+    if (!kIsWeb &&
+        Platform.isAndroid &&
+        !await Permission.microphone.isGranted) {
       return;
     }
-    await BackgroundService.instance
-        .startBackgroundService('Connecting as $_username...');
+    backgroundActive = await BackgroundService.instance
+        .startBackgroundService('Extension $_username');
+    if (Platform.isAndroid) {
+      await phoneChannel.invokeMethod<void>('retain', backgroundActive);
+    }
+    notifyListeners();
+  }
+
+  void _scheduleRetry() {
+    _retry?.cancel();
+    if (!_isLoggedIn) return;
+    _retry = Timer(const Duration(seconds: 35), () {
+      if (_isLoggedIn && !_helper.registered && !hasCalls) reconnect();
+    });
+  }
+
+  Future<void> reconnect() async {
+    final extension = _extension;
+    if (extension == null || _retrying || hasCalls || !_isLoggedIn) return;
+    _retrying = true;
+    _status = SipConnectionStatus.connecting;
+    _statusError = null;
+    callError = null;
+    notifyListeners();
+    try {
+      if (_helper.connected && backgroundActive) {
+        _scheduleRetry();
+        _helper.register();
+      } else {
+        await _startSipRegistration(extension);
+      }
+    } catch (_) {
+      _status = SipConnectionStatus.failed;
+      _statusError = 'Unable to reconnect to your extension.';
+      _scheduleRetry();
+    } finally {
+      _retrying = false;
+      notifyListeners();
+    }
+  }
+
+  bool _reject(String message) {
+    callError = message;
+    notifyListeners();
+    return false;
   }
 
   Future<bool> makeCall(String target) async {
-    final String cleanTarget = target.trim();
-    if (cleanTarget.isEmpty) return false;
-    if (!_helper.connected) {
-      _statusError = 'Not connected to PBX.';
-      notifyListeners();
-      return false;
+    callError = null;
+    final cleanTarget = dialNumber(target);
+    if (cleanTarget.isEmpty) return _reject('Check the number or extension.');
+    if (!_helper.connected || !_helper.registered) {
+      return _reject(
+          'Extension not registered. Tap the connection status to retry.');
+    }
+    if (Platform.isAndroid &&
+        !await Permission.microphone.request().isGranted) {
+      return _reject('Allow microphone access to make calls.');
     }
 
     // Hold any currently unheld active call before starting a second call
@@ -316,13 +386,14 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
     }
     _isConferenceMode = false;
 
-    final String sipTarget = cleanTarget.contains('@')
-        ? cleanTarget
-        : 'sip:$cleanTarget@$_sipDomain';
-
-    final bool started = await _helper.call(sipTarget, voiceOnly: true);
-    notifyListeners();
-    return started;
+    try {
+      final uri = 'sip:${cleanTarget.replaceAll('#', '%23')}@$_sipDomain';
+      if (await _helper.call(uri, voiceOnly: true)) return true;
+    } catch (_) {
+      return _reject(
+          'Could not start this call. Check microphone access and registration.');
+    }
+    return _reject('The connection dropped. Reconnect and try again.');
   }
 
   Future<void> answerCall(String callId) async {
@@ -390,6 +461,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
   void sendDtmf(String callId, String digit) {
     final ActiveCallSession? session = _findSession(callId);
     if (session == null) return;
+    keys.press(digit);
     session.call.sendDTMF(digit);
   }
 
@@ -554,11 +626,13 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
 
   @override
   void transportStateChanged(TransportState state) {
+    if (!_isLoggedIn) return;
     if (state.state == TransportStateEnum.CONNECTING) {
       _status = SipConnectionStatus.connecting;
     } else if (state.state == TransportStateEnum.DISCONNECTED &&
         _status != SipConnectionStatus.failed) {
       _status = SipConnectionStatus.disconnected;
+      _scheduleRetry();
       BackgroundService.instance.updateStatus('Reconnecting...');
     }
     notifyListeners();
@@ -566,20 +640,32 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
 
   @override
   void registrationStateChanged(RegistrationState state) {
+    if (!_isLoggedIn) return;
     switch (state.state) {
       case RegistrationStateEnum.REGISTERED:
+        _retry?.cancel();
+        callError = null;
         _status = SipConnectionStatus.registered;
         _statusError = null;
-        BackgroundService.instance
-            .updateStatus('Registered as $_username');
+        BackgroundService.instance.updateStatus('Registered as $_username');
         break;
       case RegistrationStateEnum.REGISTRATION_FAILED:
         _status = SipConnectionStatus.failed;
-        _statusError = state.cause?.reason_phrase ?? 'Authentication failed';
+        final code = state.cause?.status_code;
+        final reason = state.cause?.reason_phrase ??
+            state.cause?.cause ??
+            'Registration failed';
+        _statusError = code == null ? reason : 'SIP $code · $reason';
+        if (code != 401 && code != 403) {
+          _scheduleRetry();
+        } else {
+          _retry?.cancel();
+        }
         BackgroundService.instance.updateStatus('Registration failed');
         break;
       case RegistrationStateEnum.UNREGISTERED:
         _status = SipConnectionStatus.disconnected;
+        _scheduleRetry();
         BackgroundService.instance.updateStatus('Disconnected');
         break;
       case RegistrationStateEnum.NONE:
@@ -589,9 +675,24 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
     notifyListeners();
   }
 
+  // SIP callbacks can race while a native renderer is being initialized.
+  Future<void> _events = Future.value();
   @override
-  void callStateChanged(Call call, CallState callState) async {
-    final String callId = call.id ?? DateTime.now().millisecondsSinceEpoch.toString();
+  void callStateChanged(Call call, CallState callState) {
+    final owner = _account;
+    _events = _events.then((_) async {
+      if (owner != null && owner == _account) {
+        await _processCall(call, callState);
+      }
+    }).catchError((Object error) {
+      callError = 'Call event failed (${error.runtimeType}).';
+      notifyListeners();
+    });
+  }
+
+  Future<void> _processCall(Call call, CallState callState) async {
+    final String callId =
+        call.id ?? DateTime.now().millisecondsSinceEpoch.toString();
     ActiveCallSession? session = _findSession(callId);
 
     if (session == null &&
@@ -610,9 +711,10 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
         remoteName: display,
         isIncoming: isIncoming,
       );
-      await session.initRenderer();
       _calls.add(session);
-      _focusedCallId ??= callId;
+      _focusedCallId = callId;
+      callError = null;
+      notifyListeners();
 
       if (isIncoming) {
         await BackgroundService.instance.showIncomingCallNotification(
@@ -622,12 +724,23 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
       }
     }
 
+    if (callState.state == CallStateEnum.FAILED) {
+      final cause = callState.cause;
+      final code = cause?.status_code;
+      final reason = cause?.reason_phrase ?? cause?.cause ?? 'Call failed';
+      callError = code == null ? reason : 'SIP $code · $reason';
+      notifyListeners();
+    }
     if (session == null) return;
-    session.state = callState.state;
+    if (callState.state != CallStateEnum.STREAM) {
+      session.state = callState.state;
+    }
 
     switch (callState.state) {
       case CallStateEnum.STREAM:
-        if (callState.originator == Originator.remote && callState.stream != null) {
+        if (callState.originator == Originator.remote &&
+            callState.stream != null) {
+          await session.initRenderer();
           session.remoteStream = callState.stream;
           session.remoteRenderer.srcObject = callState.stream;
         }
@@ -684,6 +797,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
 
   @override
   void dispose() {
+    _retry?.cancel();
     _stopTicker();
     _helper.removeSipUaHelperListener(this);
     super.dispose();

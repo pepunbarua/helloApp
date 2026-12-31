@@ -108,17 +108,18 @@ class BackgroundService with TrayListener, WindowListener {
     );
   }
 
-  Future<void> startBackgroundService(String statusText) async {
-    if (kIsWeb) return;
+  Future<bool> startBackgroundService(String statusText) async {
+    if (kIsWeb) return false;
     if (Platform.isAndroid) {
       final bool isRunning = await FlutterForegroundTask.isRunningService;
       if (!isRunning) {
-        await FlutterForegroundTask.startService(
+        final result = await FlutterForegroundTask.startService(
           serviceId: 5060,
           notificationTitle: 'Hello Softphone',
           notificationText: statusText,
           callback: startForegroundCallback,
         );
+        if (result is ServiceRequestFailure) return false;
       } else {
         await FlutterForegroundTask.updateService(
           notificationTitle: 'Hello Softphone',
@@ -128,6 +129,7 @@ class BackgroundService with TrayListener, WindowListener {
     } else if (Platform.isWindows) {
       await updateWindowsTrayStatus(statusText);
     }
+    return true;
   }
 
   Future<void> updateStatus(String statusText) async {
@@ -185,13 +187,13 @@ class BackgroundService with TrayListener, WindowListener {
           AndroidNotificationAction(
             'decline_call',
             'Decline',
+            showsUserInterface: true,
             cancelNotification: true,
           ),
         ],
       );
 
-      final String title =
-          callerName.isNotEmpty ? callerName : callerNumber;
+      final String title = callerName.isNotEmpty ? callerName : callerNumber;
       await _notifications.show(
         _incomingCallNotifId,
         'Incoming Call',
