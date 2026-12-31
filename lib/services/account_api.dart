@@ -49,7 +49,10 @@ class PhoneExtension {
 }
 
 class AccountApi {
-  static const defaultUrl = String.fromEnvironment('ACCOUNT_URL');
+  static const defaultUrl = String.fromEnvironment(
+    'ACCOUNT_URL',
+    defaultValue: 'https://hello.devswire.com',
+  );
   static const _storage = FlutterSecureStorage();
   static const _key = 'hello.account.session.v1';
   static const _limit = Duration(seconds: 15);
