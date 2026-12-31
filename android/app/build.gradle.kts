@@ -50,3 +50,12 @@ flutter {
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }
+
+// Keep the native launch screen in sync with Flutter's splash and login logo.
+val splashResources = layout.buildDirectory.dir("generated/helloSplash/res")
+val syncSplashLogo by tasks.registering(Sync::class) {
+    from(file("../../assets/branding/splash.png"))
+    into(splashResources.map { it.dir("drawable-nodpi") })
+}
+android.sourceSets.getByName("main").res.srcDir(splashResources)
+tasks.named("preBuild").configure { dependsOn(syncSplashLogo) }
