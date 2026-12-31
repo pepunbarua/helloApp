@@ -9,6 +9,7 @@ import 'package:sip_ua/sip_ua.dart';
 
 import '../models/call_record.dart';
 import 'account_api.dart';
+import 'call_audio.dart';
 import 'background_service.dart';
 import 'phone.dart';
 
@@ -121,7 +122,12 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
 
   final List<ActiveCallSession> _calls = <ActiveCallSession>[];
   String? _focusedCallId;
-  bool _isSpeakerOn = false;
+  final _audio = CallAudio((speaker) async {
+    if (!kIsWeb && Platform.isAndroid) {
+      // WebRTC prefers a connected headset, then the earpiece when false.
+      await Helper.setSpeakerphoneOn(speaker);
+    }
+  });
   bool _isConferenceMode = false;
 
   List<CallRecord> _history = <CallRecord>[];
@@ -158,7 +164,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
   List<ActiveCallSession> get activeCalls =>
       List<ActiveCallSession>.unmodifiable(_calls);
   bool get hasCalls => _calls.isNotEmpty;
-  bool get isSpeakerOn => _isSpeakerOn;
+  bool get isSpeakerOn => _audio.speaker;
   bool get isConferenceMode => _isConferenceMode;
   List<CallRecord> get history => List<CallRecord>.unmodifiable(_history);
   List<QuickContact> get contacts => List<QuickContact>.unmodifiable(_contacts);
@@ -271,6 +277,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
       await c.disposeRenderer();
     }
     await BackgroundService.instance.cancelIncomingCallNotification();
+    if (_calls.isNotEmpty) await _audio.reset();
     _calls.clear();
     _focusedCallId = null;
     _isConferenceMode = false;
@@ -425,6 +432,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
 
     try {
       final uri = 'sip:${cleanTarget.replaceAll('#', '%23')}@$_sipDomain';
+      if (_calls.isEmpty) await _audio.reset();
       if (await _helper.call(uri, voiceOnly: true)) return true;
     } catch (_) {
       return _reject(
@@ -438,6 +446,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
     if (session == null) return;
     await BackgroundService.instance.cancelIncomingCallNotification(callId);
     await _requestPermissions();
+    await _audio.restore();
     if (_findSession(callId) != session || session.isAnswered) return;
 
     // Put other active calls on hold
@@ -490,10 +499,8 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
   }
 
   Future<void> toggleSpeaker() async {
-    _isSpeakerOn = !_isSpeakerOn;
-    if (!kIsWeb && Platform.isAndroid) {
-      await Helper.setSpeakerphoneOn(_isSpeakerOn);
-    }
+    if (_calls.isEmpty) return;
+    await _audio.toggle();
     notifyListeners();
   }
 
@@ -784,6 +791,8 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
 
     switch (callState.state) {
       case CallStateEnum.STREAM:
+        // AudioSwitch can reselect its default as WebRTC attaches media.
+        await _audio.restore();
         if (callState.originator == Originator.remote &&
             callState.stream != null) {
           await session.initRenderer();
@@ -795,12 +804,14 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
         session.connectedAt ??= DateTime.now();
         _startTicker();
         await BackgroundService.instance.cancelIncomingCallNotification(callId);
+        await _audio.restore();
         break;
       case CallStateEnum.HOLD:
         session.isOnHold = true;
         break;
       case CallStateEnum.UNHOLD:
         session.isOnHold = false;
+        await _audio.restore();
         break;
       case CallStateEnum.MUTED:
         session.isMuted = true;
@@ -821,7 +832,7 @@ class SipService extends ChangeNotifier implements SipUaHelperListener {
           _isConferenceMode = false;
         }
         if (_calls.isEmpty) {
-          _isSpeakerOn = false;
+          await _audio.reset();
           _stopTicker();
         }
         break;
