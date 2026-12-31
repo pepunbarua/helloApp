@@ -31,7 +31,7 @@ class MainFlutterWindow: NSWindow {
     guard #available(macOS 13, *) else { return "unsupported" }
     let service = SMAppService.mainApp
     if let enable = enable {
-      if enable && service.status == .notRegistered {
+      if enable && service.status != .enabled && service.status != .requiresApproval {
         try service.register()
       } else if !enable && service.status != .notRegistered {
         try service.unregister()
@@ -41,7 +41,8 @@ class MainFlutterWindow: NSWindow {
     case .enabled: return "enabled"
     case .requiresApproval: return "approval"
     case .notRegistered: return "disabled"
-    default: return "unavailable"
+    case .notFound: return "disabled"
+    @unknown default: return "unavailable"
     }
   }
 
@@ -87,6 +88,7 @@ class MainFlutterWindow: NSWindow {
       case "loginSettings":
         if #available(macOS 13, *) { SMAppService.openSystemSettingsLoginItems() }
       case "status":
+        if ProcessInfo.processInfo.arguments.contains("--enable-login") { NSLog("Softphone active") }
         self.status.title = call.arguments as? String ?? "Connecting…"
         if self.activity == nil {
           self.activity = ProcessInfo.processInfo.beginActivity(
@@ -117,7 +119,10 @@ class MainFlutterWindow: NSWindow {
   }
 
   override func awakeFromNib() {
-    let flutterViewController = FlutterViewController()
+    // No visible window is needed to start the saved session at sign-in.
+    let engine = FlutterEngine(name: "Hello Devswire", project: nil, allowHeadlessExecution: true)
+    engine.run(withEntrypoint: nil)
+    let flutterViewController = FlutterViewController(engine: engine, nibName: nil, bundle: nil)
     self.contentViewController = flutterViewController
     let available = screen?.visibleFrame.height ?? 800
     let height = min(768, available - 64)
