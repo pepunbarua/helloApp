@@ -1,20 +1,20 @@
 import 'package:flutter/material.dart';
 
 class ZoiperTheme {
-  static const Color bgPrimary = Color(0xFF0A111B);
-  static const Color bgSurface = Color(0xFF152231);
-  static const Color bgCard = Color(0xFF1B2B3D);
-  static const Color borderSubtle = Color(0xFF263B4E);
+  static const Color bgPrimary = Color(0xFF121012);
+  static const Color bgSurface = Color(0xFF201C1F);
+  static const Color bgCard = Color(0xFF2C2528);
+  static const Color borderSubtle = Color(0xFF48383D);
 
-  static const Color mint = Color(0xFF65E5C3);
-  static const Color mintLight = Color(0xFF83E0FC);
+  static const Color brand = Color(0xFFFF646C);
+  static const Color brandLight = Color(0xFFFFA4A8);
   static const Color accentGreen = Color(0xFF31C997);
   static const Color accentRed = Color(0xFFFF727B);
   static const Color accentAmber = Color(0xFFF59E0B);
   static const Color accentBlue = Color(0xFF3B82F6);
 
-  static const Color textPrimary = Color(0xFFF8FAFC);
-  static const Color textSecondary = Color(0xFFA3B6CB);
+  static const Color textPrimary = Color(0xFFFFF9F9);
+  static const Color textSecondary = Color(0xFFCBBCC0);
 
   static ThemeData get darkTheme {
     return ThemeData(
@@ -22,9 +22,9 @@ class ZoiperTheme {
       brightness: Brightness.dark,
       scaffoldBackgroundColor: bgPrimary,
       colorScheme: const ColorScheme.dark(
-        primary: mint,
+        primary: brand,
         onPrimary: bgPrimary,
-        secondary: accentGreen,
+        secondary: brandLight,
         surface: bgSurface,
         error: accentRed,
       ),
@@ -57,15 +57,15 @@ class ZoiperTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: mint, width: 1.5),
+          borderSide: const BorderSide(color: brand, width: 1.5),
         ),
         labelStyle: const TextStyle(color: textSecondary),
         hintStyle: const TextStyle(color: textSecondary),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: mint,
-          foregroundColor: bgPrimary,
+          backgroundColor: Color(0xFFD20C1C),
+          foregroundColor: Colors.white,
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),

@@ -8,7 +8,7 @@ import '../services/phone.dart';
 import '../services/sip_service.dart';
 import '../theme/zoiper_theme.dart';
 
-const mint = ZoiperTheme.mint;
+const brand = ZoiperTheme.brand;
 const muted = ZoiperTheme.textSecondary;
 const panel = ZoiperTheme.bgSurface;
 
@@ -188,7 +188,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             title: Text(e.key),
                             subtitle: Text(e.value),
                             trailing:
-                                const Icon(Icons.call_rounded, color: mint),
+                                const Icon(Icons.call_rounded, color: brand),
                             onTap: () => Navigator.pop(ctx, e.key)),
                     ])));
     if (number != null && mounted && !sip.hasCalls) await _dial(number);
@@ -221,7 +221,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final ready = sip.status == SipConnectionStatus.registered;
     final busy = sip.status == SipConnectionStatus.connecting;
     final color = ready
-        ? mint
+        ? ZoiperTheme.accentGreen
         : busy
             ? ZoiperTheme.accentAmber
             : ZoiperTheme.accentRed;
@@ -251,14 +251,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ? BackButton(
                         onPressed: () => setState(() => settings = false))
                     : null,
-                title: Text(
-                    settings
-                        ? 'Settings'
-                        : ['Keypad', 'Recents', 'Contacts'][tab],
-                    style: const TextStyle(
-                        fontSize: 25,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -.8)),
+                title: !settings && tab == 0
+                    ? Image.asset('assets/branding/small.png',
+                        width: 132,
+                        height: 32,
+                        fit: BoxFit.contain,
+                        alignment: Alignment.centerLeft,
+                        semanticLabel: 'Devswire')
+                    : Text(
+                        settings
+                            ? 'Settings'
+                            : tab == 1
+                                ? 'Recents'
+                                : 'Contacts',
+                        style: const TextStyle(
+                            fontSize: 25,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -.8)),
                 actions: [
                   if (!settings)
                     TextButton(
@@ -341,7 +350,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 : NavigationBar(
                     height: 72,
                     backgroundColor: panel,
-                    indicatorColor: mint.withOpacity(.16),
+                    indicatorColor: brand.withOpacity(.16),
                     selectedIndex: tab,
                     onDestinationSelected: (i) {
                       FocusScope.of(context).unfocus();
@@ -352,17 +361,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         NavigationDestination(
                             icon: Icon(Icons.dialpad_rounded),
                             selectedIcon:
-                                Icon(Icons.dialpad_rounded, color: mint),
+                                Icon(Icons.dialpad_rounded, color: brand),
                             label: 'Keypad'),
                         NavigationDestination(
                             icon: Icon(Icons.history_rounded),
                             selectedIcon:
-                                Icon(Icons.history_rounded, color: mint),
+                                Icon(Icons.history_rounded, color: brand),
                             label: 'Recents'),
                         NavigationDestination(
                             icon: Icon(Icons.people_outline),
                             selectedIcon:
-                                Icon(Icons.people_rounded, color: mint),
+                                Icon(Icons.people_rounded, color: brand),
                             label: 'Contacts'),
                       ])));
   }
@@ -389,11 +398,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         child: Row(children: [
                           CircleAvatar(
                               radius: 17,
-                              backgroundColor: mint.withOpacity(.12),
+                              backgroundColor: brand.withOpacity(.12),
                               child: Text(
                                   hit.name.characters.first.toUpperCase(),
                                   style: const TextStyle(
-                                      color: mint,
+                                      color: brand,
                                       fontWeight: FontWeight.w600))),
                           const SizedBox(width: 10),
                           SizedBox(
@@ -417,7 +426,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               tooltip: 'Call ${hit.name} · ${hit.number}',
                               onPressed: () => _dial(hit.number),
                               icon: const Icon(Icons.call_rounded,
-                                  color: mint, size: 21)),
+                                  color: brand, size: 21)),
                         ])),
                   ));
             }));
@@ -558,7 +567,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                         dimension: size,
                                         child: FloatingActionButton(
                                             shape: const CircleBorder(),
-                                            backgroundColor: mint,
+                                            backgroundColor: brand,
                                             foregroundColor:
                                                 ZoiperTheme.bgPrimary,
                                             elevation: 0,
@@ -601,7 +610,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           child: SingleChildScrollView(
               padding: const EdgeInsets.all(28),
               child: Column(mainAxisSize: MainAxisSize.min, children: [
-                Icon(icon, color: mint, size: 42),
+                Icon(icon, color: brand, size: 42),
                 const SizedBox(height: 16),
                 Text(text,
                     textAlign: TextAlign.center,
@@ -619,7 +628,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         itemCount: history.length,
         itemBuilder: (context, i) {
           final c = history[i], missed = c.direction == CallDirection.missed;
-          final color = missed ? ZoiperTheme.accentRed : mint;
+          final color = missed ? ZoiperTheme.accentRed : brand;
           final date = c.timestamp.toLocal();
           final name = sip.phoneBook.label(c.number, c.displayName);
           return ListTile(
@@ -635,7 +644,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               subtitle: Text(
                   '${name == c.number ? "" : "${c.number} · "}${date.day}/${date.month} · ${TimeOfDay.fromDateTime(date).format(context)} · ${c.durationSeconds}s',
                   style: const TextStyle(color: muted)),
-              trailing: const Icon(Icons.call_outlined, color: mint),
+              trailing: const Icon(Icons.call_outlined, color: brand),
               onTap: () => _dial(remoteNumber(c.number)));
         });
   }
@@ -695,10 +704,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   itemBuilder: (ctx, i) {
                     final p = visible[i];
                     final color = [
-                      mint,
-                      const Color(0xffa9baff),
+                      brand,
+                      const Color(0xffff9898),
                       const Color(0xffffc790),
-                      const Color(0xffdfa9fd)
+                      const Color(0xffffadbf)
                     ][p.name.hashCode % 4];
                     return ListTile(
                         leading: CircleAvatar(
@@ -712,7 +721,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         subtitle: Text(
                             '${p.numbers.keys.first}${p.numbers.length > 1 ? "   +${p.numbers.length - 1} more" : ""}',
                             style: const TextStyle(color: muted)),
-                        trailing: const Icon(Icons.call_rounded, color: mint),
+                        trailing: const Icon(Icons.call_rounded, color: brand),
                         onTap: () => _pick(p));
                   })),
     ]);
@@ -721,7 +730,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Widget _settings() => ListView(padding: const EdgeInsets.all(16), children: [
         Card(
             child: ListTile(
-                leading: const Icon(Icons.phone_in_talk_rounded, color: mint),
+                leading: Image.asset('assets/hello.png', width: 42, height: 42),
                 title: Text('Extension ${sip.username}'),
                 subtitle: Text(sip.statusError ?? sip.status.name),
                 trailing: IconButton(

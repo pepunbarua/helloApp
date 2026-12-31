@@ -101,7 +101,7 @@ class _CallScreenState extends State<CallScreen> {
                       const Spacer(),
                       CircleAvatar(
                         radius: 48,
-                        backgroundColor: ZoiperTheme.mint.withOpacity(0.2),
+                        backgroundColor: ZoiperTheme.brand.withOpacity(0.2),
                         child: Text(
                           name.isNotEmpty
                               ? name.characters.first.toUpperCase()
@@ -109,7 +109,7 @@ class _CallScreenState extends State<CallScreen> {
                           style: const TextStyle(
                             fontSize: 36,
                             fontWeight: FontWeight.w700,
-                            color: ZoiperTheme.mint,
+                            color: ZoiperTheme.brand,
                           ),
                         ),
                       ),
@@ -200,7 +200,7 @@ class _CallScreenState extends State<CallScreen> {
             padding: const EdgeInsets.only(right: 8),
             child: ChoiceChip(
               selected: selected,
-              selectedColor: ZoiperTheme.mint,
+              selectedColor: ZoiperTheme.brand,
               backgroundColor: ZoiperTheme.bgCard,
               label: Text(
                 '${widget.sipService.phoneBook.label(c.remoteNumber, c.remoteName)}${c.isOnHold ? ' (Hold)' : ''}',
@@ -522,7 +522,7 @@ class _CallActionButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: active ? ZoiperTheme.mint.withOpacity(0.22) : ZoiperTheme.bgCard,
+      color: active ? ZoiperTheme.brand.withOpacity(0.22) : ZoiperTheme.bgCard,
       borderRadius: BorderRadius.circular(16),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
@@ -531,7 +531,7 @@ class _CallActionButton extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
-              color: active ? ZoiperTheme.mint : ZoiperTheme.borderSubtle,
+              color: active ? ZoiperTheme.brand : ZoiperTheme.borderSubtle,
             ),
           ),
           child: Column(
@@ -540,7 +540,7 @@ class _CallActionButton extends StatelessWidget {
               Icon(
                 icon,
                 size: 26,
-                color: active ? ZoiperTheme.mint : ZoiperTheme.textPrimary,
+                color: active ? ZoiperTheme.brand : ZoiperTheme.textPrimary,
               ),
               const SizedBox(height: 6),
               Text(
@@ -548,7 +548,7 @@ class _CallActionButton extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w500,
-                  color: active ? ZoiperTheme.mint : ZoiperTheme.textSecondary,
+                  color: active ? ZoiperTheme.brand : ZoiperTheme.textSecondary,
                 ),
               ),
             ],

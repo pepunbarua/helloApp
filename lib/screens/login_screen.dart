@@ -42,7 +42,7 @@ class _LoginScreenState extends State<LoginScreen> {
               gradient: RadialGradient(
                   center: Alignment(0, -0.65),
                   radius: 0.95,
-                  colors: [Color(0xff133039), ZoiperTheme.bgPrimary])),
+                  colors: [Color(0xff39161b), ZoiperTheme.bgPrimary])),
           child: SafeArea(
             child: Center(
               child: SingleChildScrollView(
