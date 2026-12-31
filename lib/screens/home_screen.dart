@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_contacts/flutter_contacts.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../models/call_record.dart';
 import '../services/sip_service.dart';
@@ -17,6 +19,62 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _selectedTab = 0;
   final TextEditingController _dialController = TextEditingController();
+
+  List<Contact> _deviceContacts = <Contact>[];
+  bool _isLoadingContacts = false;
+  bool _contactsPermissionDenied = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _requestAppPermissionsAndFetchContacts();
+  }
+
+  Future<void> _requestAppPermissionsAndFetchContacts() async {
+    try {
+      await Permission.ignoreBatteryOptimizations.request();
+      await Permission.notification.request();
+      await Permission.microphone.request();
+    } catch (_) {}
+    _fetchContacts();
+  }
+
+  Future<void> _fetchContacts() async {
+    setState(() {
+      _isLoadingContacts = true;
+      _contactsPermissionDenied = false;
+    });
+    try {
+      if (await FlutterContacts.requestPermission(readonly: true)) {
+        final List<Contact> contacts = await FlutterContacts.getContacts(
+          withProperties: true,
+          withPhoto: false,
+        );
+        if (mounted) {
+          setState(() {
+            _deviceContacts =
+                contacts.where((Contact c) => c.phones.isNotEmpty).toList();
+            _isLoadingContacts = false;
+            _contactsPermissionDenied = false;
+          });
+        }
+      } else {
+        if (mounted) {
+          setState(() {
+            _isLoadingContacts = false;
+            _contactsPermissionDenied = true;
+          });
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isLoadingContacts = false;
+          _contactsPermissionDenied = true;
+        });
+      }
+    }
+  }
 
   static const List<List<String>> _dialKeys = <List<String>>[
     <String>['1', ''],
@@ -449,122 +507,121 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildContactsTab() {
-    final List<QuickContact> contacts = widget.sipService.contacts;
+    if (_isLoadingContacts) {
+      return const Center(
+        child: CircularProgressIndicator(color: ZoiperTheme.zoiperOrange),
+      );
+    }
+
+    if (_contactsPermissionDenied) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24.0),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              const Icon(
+                Icons.contacts_outlined,
+                size: 64,
+                color: ZoiperTheme.textSecondary,
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Contact permission is required to display your phone contacts.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: ZoiperTheme.textSecondary, fontSize: 14),
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: ZoiperTheme.zoiperOrange,
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: _fetchContacts,
+                icon: const Icon(Icons.security_rounded),
+                label: const Text('Allow Access'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (_deviceContacts.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            const Text(
+              'No contacts with phone numbers found.',
+              style: TextStyle(color: ZoiperTheme.textSecondary, fontSize: 15),
+            ),
+            const SizedBox(height: 12),
+            IconButton(
+              icon: const Icon(Icons.refresh_rounded, color: ZoiperTheme.zoiperOrange),
+              onPressed: _fetchContacts,
+            ),
+          ],
+        ),
+      );
+    }
 
     return Scaffold(
       backgroundColor: Colors.transparent,
       floatingActionButton: FloatingActionButton(
         backgroundColor: ZoiperTheme.zoiperOrange,
         foregroundColor: Colors.white,
-        onPressed: _showAddContactDialog,
-        child: const Icon(Icons.person_add_alt_1_rounded),
+        onPressed: _fetchContacts,
+        child: const Icon(Icons.refresh_rounded),
       ),
-      body: contacts.isEmpty
-          ? const Center(
+      body: ListView.separated(
+        padding: const EdgeInsets.all(12),
+        itemCount: _deviceContacts.length,
+        separatorBuilder: (_, __) => const SizedBox(height: 8),
+        itemBuilder: (BuildContext context, int index) {
+          final Contact contact = _deviceContacts[index];
+          final String displayName =
+              contact.displayName.isNotEmpty ? contact.displayName : 'No Name';
+          final String phoneNumber = contact.phones.isNotEmpty
+              ? contact.phones.first.number
+              : '';
+
+          return ListTile(
+            tileColor: ZoiperTheme.bgCard,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: const BorderSide(color: ZoiperTheme.borderSubtle),
+            ),
+            leading: CircleAvatar(
+              backgroundColor: ZoiperTheme.zoiperOrange.withOpacity(0.2),
               child: Text(
-                'Tap + to save extensions or numbers',
-                style: TextStyle(color: ZoiperTheme.textSecondary, fontSize: 15),
+                displayName.isNotEmpty ? displayName[0].toUpperCase() : '?',
+                style: const TextStyle(
+                  color: ZoiperTheme.zoiperOrange,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
-            )
-          : ListView.separated(
-              padding: const EdgeInsets.all(12),
-              itemCount: contacts.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 8),
-              itemBuilder: (BuildContext context, int index) {
-                final QuickContact contact = contacts[index];
-                return ListTile(
-                  tileColor: ZoiperTheme.bgCard,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    side: const BorderSide(color: ZoiperTheme.borderSubtle),
-                  ),
-                  leading: CircleAvatar(
-                    backgroundColor:
-                        ZoiperTheme.zoiperOrange.withOpacity( 0.2),
-                    child: Text(
-                      contact.name.isNotEmpty
-                          ? contact.name[0].toUpperCase()
-                          : '#',
-                      style: const TextStyle(
-                        color: ZoiperTheme.zoiperOrange,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  title: Text(
-                    contact.name,
-                    style: const TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: Text(
-                    contact.number,
-                    style: const TextStyle(
-                      color: ZoiperTheme.textSecondary,
-                      fontSize: 13,
-                    ),
-                  ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      IconButton(
-                        icon: const Icon(
-                          Icons.call_rounded,
-                          color: ZoiperTheme.accentGreen,
-                        ),
-                        onPressed: () => _dial(contact.number),
-                      ),
-                      IconButton(
-                        icon: const Icon(
-                          Icons.delete_outline_rounded,
-                          color: ZoiperTheme.textSecondary,
-                        ),
-                        onPressed: () =>
-                            widget.sipService.removeContact(contact.id),
-                      ),
-                    ],
-                  ),
-                );
-              },
             ),
-    );
-  }
-
-  Future<void> _showAddContactDialog() async {
-    final TextEditingController nameCtrl = TextEditingController();
-    final TextEditingController numCtrl = TextEditingController();
-
-    await showDialog<void>(
-      context: context,
-      builder: (BuildContext ctx) => AlertDialog(
-        backgroundColor: ZoiperTheme.bgSurface,
-        title: const Text('Add Quick Contact'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            TextField(
-              controller: nameCtrl,
-              decoration: const InputDecoration(labelText: 'Name'),
+            title: Text(
+              displayName,
+              style: const TextStyle(fontWeight: FontWeight.w600),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: numCtrl,
-              keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(labelText: 'Extension / Number'),
+            subtitle: Text(
+              phoneNumber,
+              style: const TextStyle(
+                color: ZoiperTheme.textSecondary,
+                fontSize: 13,
+              ),
             ),
-          ],
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              await widget.sipService.addContact(nameCtrl.text, numCtrl.text);
-              if (ctx.mounted) Navigator.pop(ctx);
-            },
-            child: const Text('Save'),
-          ),
-        ],
+            trailing: IconButton(
+              icon: const Icon(
+                Icons.call_rounded,
+                color: ZoiperTheme.accentGreen,
+              ),
+              onPressed: () => _dial(phoneNumber),
+            ),
+          );
+        },
       ),
     );
   }
