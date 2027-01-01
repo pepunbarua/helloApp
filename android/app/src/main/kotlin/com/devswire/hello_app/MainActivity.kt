@@ -67,6 +67,21 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private var dialChannel: MethodChannel? = null
+    private var dialReady = false
+    private var initialLink: String? = null
+
+    private fun dialLink(source: Intent?): String? {
+        if (source?.action != Intent.ACTION_VIEW && source?.action != Intent.ACTION_DIAL) return null
+        return source?.dataString?.takeIf { it.length <= 512 && it.startsWith("tel:", true) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val link = dialLink(intent) ?: return
+        if (!dialReady) initialLink = link else dialChannel?.invokeMethod("dial", link)
+    }
+
     override fun provideFlutterEngine(context: Context): FlutterEngine? = retained
     override fun shouldDestroyEngineWithHost(): Boolean = retained == null
 
@@ -82,6 +97,22 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         IncomingAlerts.attach(this)
+        val links = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hello/dial")
+        dialChannel = links
+        initialLink = dialLink(intent)
+        links.setMethodCallHandler { call, result ->
+            if (call.method == "ready") {
+                dialReady = true
+                result.success(initialLink)
+                initialLink = null
+            } else result.notImplemented()
+        }
+        if (flutterEngine === retained) {
+            dialReady = true
+            initialLink?.let { links.invokeMethod("dial", it) }
+            initialLink = null
+        }
+        if (dialLink(intent) != null) intent.data = null
         val app = applicationContext
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hello/phone")
         channel.setMethodCallHandler { call, result ->

@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hello_app/screens/home_screen.dart';
 import 'package:hello_app/models/call_record.dart';
 import 'package:hello_app/services/phone.dart';
+import 'package:hello_app/services/dial_links.dart';
 import 'package:hello_app/services/sip_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -50,6 +51,41 @@ class _Device extends Fake implements SipService {
 }
 
 void main() {
+  test('only accepts well-formed tel links', () {
+    expect(parseDialLink('TEL:%2B880%201712-345678'), '01712345678');
+    expect(parseDialLink('tel:১০১'), '101');
+    expect(parseDialLink('tel:+442071234567'), '+442071234567');
+    for (final value in [
+      'tel:',
+      'sms:101',
+      'tel://invalid',
+      'tel:1%zz',
+      'tel:%FF',
+      'tel:101;ext=8',
+      'tel:10%0A1',
+      'tel:101?call=1'
+    ]) {
+      expect(parseDialLink(value), '', reason: value);
+    }
+  });
+
+  testWidgets(
+      'tel links wait for home and return to the keypad without calling',
+      (tester) async {
+    final device = _Device();
+    DialLinks.instance.receive('tel:101');
+    await tester.pumpWidget(MaterialApp(home: HomeScreen(sipService: device)));
+    await tester.pumpAndSettle();
+    expect(find.text('101'), findsWidgets);
+    expect(DialLinks.instance.take(), isNull);
+    await tester.tap(find.text('Recents'));
+    await tester.pumpAndSettle();
+    DialLinks.instance.receive('tel:+8801912345678');
+    await tester.pumpAndSettle();
+    expect(find.text('01912345678'), findsOneWidget);
+    expect(device.target, isNull);
+  });
+
   testWidgets('suggest, fill or dial a specific number and resolve old recents',
       (tester) async {
     final device = _Device();

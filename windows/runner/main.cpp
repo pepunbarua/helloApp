@@ -4,6 +4,7 @@
 
 #include "flutter_window.h"
 #include "utils.h"
+#include "dial_links.h"
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
@@ -22,6 +23,24 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
 
+  for (auto& arg : command_line_arguments) {
+    if (!dial_links::IsTel(arg)) continue;
+    if (HWND existing = FindWindowW(dial_links::kWindowClass, nullptr)) {
+      COPYDATASTRUCT data{dial_links::kMessage, static_cast<DWORD>(arg.size()), &arg[0]};
+      DWORD_PTR received = 0;
+      DWORD process = 0;
+      GetWindowThreadProcessId(existing, &process);
+      if (process) AllowSetForegroundWindow(process);
+      if (SendMessageTimeoutW(existing, WM_COPYDATA, 0,
+                              reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG,
+                              3000, &received) && received) {
+        CoUninitialize();
+        return EXIT_SUCCESS;
+      }
+    }
+    break;
+  }
+  dial_links::RegisterHandler();
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
   FlutterWindow window(project);

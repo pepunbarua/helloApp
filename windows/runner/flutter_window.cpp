@@ -2,6 +2,7 @@
 
 #include <optional>
 #include "login_startup.h"
+#include "dial_links.h"
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -27,6 +28,18 @@ bool FlutterWindow::OnCreate() {
   }
   RegisterPlugins(flutter_controller_->engine());
   RegisterLoginStartup(flutter_controller_->engine()->messenger());
+  flutter::MethodChannel<flutter::EncodableValue> dial(
+      flutter_controller_->engine()->messenger(), "hello/dial",
+      &flutter::StandardMethodCodec::GetInstance());
+  dial.SetMethodCallHandler([this](const auto& call, auto result) {
+    if (call.method_name() != "ready") {
+      result->NotImplemented();
+      return;
+    }
+    dial_ready_ = true;
+    result->Success(flutter::EncodableValue(pending_link_));
+    pending_link_.clear();
+  });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   if (std::wstring(GetCommandLineW()).find(L" --background") == std::wstring::npos) {
@@ -53,6 +66,23 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_COPYDATA && flutter_controller_ && lparam) {
+    const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lparam);
+    if (data->dwData != dial_links::kMessage || !data->lpData || data->cbData > 512) return FALSE;
+    std::string link(static_cast<const char*>(data->lpData), data->cbData);
+    if (!dial_links::IsTel(link)) return FALSE;
+    if (dial_ready_) {
+      flutter::MethodChannel<flutter::EncodableValue> dial(
+          flutter_controller_->engine()->messenger(), "hello/dial",
+          &flutter::StandardMethodCodec::GetInstance());
+      dial.InvokeMethod("dial", std::make_unique<flutter::EncodableValue>(link));
+    } else {
+      pending_link_ = link;
+    }
+    ShowWindow(hwnd, SW_RESTORE);
+    SetForegroundWindow(hwnd);
+    return TRUE;
+  }
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

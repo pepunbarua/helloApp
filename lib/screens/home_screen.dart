@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../models/call_record.dart';
 import '../services/phone.dart';
+import '../services/dial_links.dart';
 import '../services/sip_service.dart';
 import '../theme/zoiper_theme.dart';
 import 'login_startup_tile.dart';
@@ -63,6 +64,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    digits = DialLinks.instance.take() ?? '';
+    DialLinks.instance.addListener(_openLink);
     _readAlerts();
     if (Platform.isAndroid && sip.bookLoaded) {
       people = sip.phoneBook.people;
@@ -72,8 +75,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  void _openLink() {
+    final number = DialLinks.instance.take();
+    if (number == null) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      digits = number;
+      settings = false;
+      tab = 0;
+    });
+  }
+
   @override
   void dispose() {
+    DialLinks.instance.removeListener(_openLink);
     WidgetsBinding.instance.removeObserver(this);
     search.dispose();
     super.dispose();

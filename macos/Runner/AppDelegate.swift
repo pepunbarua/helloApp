@@ -3,6 +3,12 @@ import FlutterMacOS
 
 @main
 class AppDelegate: FlutterAppDelegate {
+  func application(_ application: NSApplication, open urls: [URL]) {
+    if let url = urls.last, let phone = mainFlutterWindow as? MainFlutterWindow {
+      phone.openDialLink(url)
+    }
+  }
+
   override func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
     return false
   }

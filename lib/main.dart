@@ -6,6 +6,7 @@ import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
 import 'services/background_service.dart';
 import 'services/sip_service.dart';
+import 'services/dial_links.dart';
 import 'theme/zoiper_theme.dart';
 import 'theme/hello_mark.dart';
 
@@ -13,6 +14,7 @@ Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   final SipService sipService = SipService();
   runApp(HelloSoftphoneApp(sipService: sipService));
+  await DialLinks.instance.init(args);
   await BackgroundService.instance
       .init(background: args.contains('--background'));
   await sipService.initialize();

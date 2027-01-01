@@ -6,6 +6,20 @@ class MainFlutterWindow: NSWindow {
   private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
   private let status = NSMenuItem(title: "Signed out", action: nil, keyEquivalent: "")
   private var activity: NSObjectProtocol?
+  private var dialChannel: FlutterMethodChannel?
+  private var pendingLink: String?
+  private var dialReady = false
+
+  func openDialLink(_ url: URL) {
+    guard url.scheme?.lowercased() == "tel", url.absoluteString.count <= 512 else { return }
+    showPhone()
+    if dialReady {
+      dialChannel?.invokeMethod("dial", arguments: url.absoluteString)
+    } else {
+      pendingLink = url.absoluteString
+    }
+  }
+
   private var ring: NSSound?
   private var timeout: Timer?
 
@@ -76,6 +90,14 @@ class MainFlutterWindow: NSWindow {
     open.target = self
     menu.addItem(withTitle: "Quit Hello Devswire", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
     item.menu = menu
+
+    dialChannel = FlutterMethodChannel(name: "hello/dial", binaryMessenger: controller.engine.binaryMessenger)
+    dialChannel?.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "ready" else { result(FlutterMethodNotImplemented); return }
+      self?.dialReady = true
+      result(self?.pendingLink)
+      self?.pendingLink = nil
+    }
 
     let channel = FlutterMethodChannel(name: "hello/mac", binaryMessenger: controller.engine.binaryMessenger)
     channel.setMethodCallHandler { [weak self] call, result in
