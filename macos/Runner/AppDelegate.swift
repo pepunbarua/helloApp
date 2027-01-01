@@ -3,7 +3,7 @@ import FlutterMacOS
 
 @main
 class AppDelegate: FlutterAppDelegate {
-  func application(_ application: NSApplication, open urls: [URL]) {
+  override func application(_ application: NSApplication, open urls: [URL]) {
     if let url = urls.last, let phone = mainFlutterWindow as? MainFlutterWindow {
       phone.openDialLink(url)
     }
